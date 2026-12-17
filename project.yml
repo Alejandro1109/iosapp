@@ -1,0 +1,42 @@
+name: Enfoque
+options:
+  bundleIdPrefix: com.enfoque
+  developmentLanguage: es
+  deploymentTarget:
+    iOS: "16.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    GENERATE_INFOPLIST_FILE: YES
+    INFOPLIST_KEY_UILaunchScreen_Generation: YES
+    INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+targets:
+  # Version normal: se puede firmar con un Apple ID gratuito.
+  Enfoque:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.enfoque.app
+        INFOPLIST_KEY_CFBundleDisplayName: Enfoque
+    scheme: {}
+
+  # Version con bloqueo: el perfil debe incluir com.apple.developer.family-controls.
+  EnfoqueScreenTime:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.enfoque.screentime
+        INFOPLIST_KEY_CFBundleDisplayName: Enfoque ST
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SCREENTIME"
+        CODE_SIGN_ENTITLEMENTS: ScreenTime.entitlements
+    scheme: {}

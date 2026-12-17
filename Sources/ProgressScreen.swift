@@ -1,0 +1,67 @@
+import Charts
+import SwiftUI
+
+struct ProgressScreen: View {
+    @EnvironmentObject private var store: Store
+
+    var body: some View {
+        let days = store.data.lastDays(7, today: Date(), calendar: .current)
+        let streak = store.data.streak(today: Date(), calendar: .current)
+        NavigationStack {
+            List {
+                Section {
+                    HStack {
+                        Label("Racha", systemImage: "flame.fill")
+                        Spacer()
+                        Text(streak == 1 ? "1 día" : "\(streak) días").bold()
+                    }
+                } footer: {
+                    Text("Días seguidos cumpliendo tu meta de enfoque.")
+                }
+
+                Section("Enfoque, últimos 7 días (min)") {
+                    chart(days, value: \.focusMinutes, goal: store.data.focusGoalMinutes, color: .indigo)
+                }
+                Section("Uso anotado, últimos 7 días (min)") {
+                    chart(days, value: \.usageMinutes, goal: store.data.usageLimitMinutes, color: .orange)
+                }
+
+                Section("Metas") {
+                    Stepper(
+                        "Enfoque: \(store.data.focusGoalMinutes) min al día",
+                        value: $store.data.focusGoalMinutes, in: 10...480, step: 10
+                    )
+                    Stepper(
+                        "Límite de uso: \(store.data.usageLimitMinutes) min al día",
+                        value: $store.data.usageLimitMinutes, in: 15...720, step: 15
+                    )
+                }
+            }
+            .navigationTitle("Progreso")
+        }
+    }
+
+    private func chart(
+        _ days: [DayTotal], value: KeyPath<DayTotal, Int>, goal: Int, color: Color
+    ) -> some View {
+        Chart {
+            ForEach(days) { item in
+                BarMark(
+                    x: .value("Día", item.day, unit: .day),
+                    y: .value("Minutos", item[keyPath: value])
+                )
+                .foregroundStyle(color)
+            }
+            RuleMark(y: .value("Meta", goal))
+                .lineStyle(StrokeStyle(lineWidth: 1, dash: [4]))
+                .foregroundStyle(.secondary)
+        }
+        .chartXAxis {
+            AxisMarks(values: .stride(by: .day)) { _ in
+                AxisValueLabel(format: .dateTime.weekday(.abbreviated), centered: true)
+            }
+        }
+        .frame(height: 170)
+        .padding(.vertical, 8)
+    }
+}

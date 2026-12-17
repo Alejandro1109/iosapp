@@ -1,0 +1,8 @@
+.build/
+build/
+Payload/
+salida/
+*.xcodeproj
+.DS_Store
+*.p12
+*.mobileprovision
