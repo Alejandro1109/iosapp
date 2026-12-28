@@ -31,34 +31,32 @@ struct RootView: View {
 
     var body: some View {
         TabView {
-            FocusView()
-                .tabItem { Label("Enfoque", systemImage: "timer") }
             #if SCREENTIME
             BlockView()
                 .tabItem { Label("Bloqueo", systemImage: "lock.fill") }
-            #endif
+            FocusView()
+                .tabItem { Label("Enfoque", systemImage: "timer") }
+            #else
+            FocusView()
+                .tabItem { Label("Enfoque", systemImage: "timer") }
             UsageView()
                 .tabItem { Label("Uso", systemImage: "iphone") }
+            #endif
             ProgressScreen()
                 .tabItem { Label("Progreso", systemImage: "chart.bar.fill") }
         }
         .tint(.indigo)
         .onAppear(perform: refresh)
-        .onReceive(clock) { _ in store.finishIfDue() }
+        .onReceive(clock) { _ in refresh() }
         .onChange(of: scenePhase) { phase in
             if phase == .active { refresh() }
         }
-        #if SCREENTIME
-        .onChange(of: store.data.active) { active in
-            blocker.focusActive = active != nil
-        }
-        #endif
     }
 
     private func refresh() {
         store.finishIfDue()
         #if SCREENTIME
-        blocker.focusActive = store.data.active != nil
+        blocker.refresh()
         #endif
     }
 }

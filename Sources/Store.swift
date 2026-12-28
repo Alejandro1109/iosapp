@@ -53,11 +53,7 @@ final class Store: ObservableObject {
 
         let content = UNMutableNotificationContent()
         content.title = "Sesión terminada"
-        #if SCREENTIME
-        content.body = "Abre Enfoque para quitar el bloqueo de la sesión."
-        #else
         content.body = "Buen trabajo. Tu tiempo ya quedó registrado."
-        #endif
         content.sound = .default
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: remaining, repeats: false)
         let request = UNNotificationRequest(

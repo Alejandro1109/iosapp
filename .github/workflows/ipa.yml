@@ -10,7 +10,7 @@ permissions:
 jobs:
   ipa:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -26,17 +26,23 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p salida
-          for app in Enfoque EnfoqueScreenTime; do
+          for app in Enfoque EnfoqueScreenTime EnfoqueScreenTimeLite; do
             xcodebuild -project Enfoque.xcodeproj -scheme "$app" \
               -configuration Release -destination 'generic/platform=iOS' \
               -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
             rm -rf Payload
             mkdir Payload
             cp -R "build/Build/Products/Release-iphoneos/$app.app" Payload/
-            if [ "$app" = EnfoqueScreenTime ]; then
+            if [ "$app" != Enfoque ]; then
               # Firma provisional: deja anotado el permiso para la herramienta que firme despues.
+              if [ -d "Payload/$app.app/PlugIns" ]; then
+                for ext in "Payload/$app.app/PlugIns/"*.appex; do
+                  codesign --force --sign - --entitlements ScreenTime.entitlements "$ext"
+                done
+              fi
               codesign --force --sign - --entitlements ScreenTime.entitlements "Payload/$app.app"
             fi
+            ls -R "Payload/$app.app/PlugIns" 2>/dev/null | head -5 || true
             zip -qry "salida/$app.ipa" Payload
           done
 

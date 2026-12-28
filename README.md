@@ -5,7 +5,8 @@ App de iOS 16 o posterior, en SwiftUI. El mismo código genera dos versiones:
 | IPA | Incluye | Firma |
 |---|---|---|
 | `Enfoque.ipa` | Temporizador, registro de uso, metas, rachas y gráficas | Cualquier certificado válido, incluido un Apple ID gratuito |
-| `EnfoqueScreenTime.ipa` | Lo anterior más bloqueo de apps y webs | El perfil debe incluir `com.apple.developer.family-controls` |
+| `EnfoqueScreenTime.ipa` | Bloqueo estricto: 67 min de espera para descansar o apagarlo; el bloqueo vuelve solo al terminar el descanso | El perfil debe incluir `com.apple.developer.family-controls`, también para la extensión |
+| `EnfoqueScreenTimeLite.ipa` | Igual, sin extensión: el bloqueo vuelve al abrir la app | El perfil debe incluir `com.apple.developer.family-controls` |
 
 ## Obtener los IPA
 
@@ -25,4 +26,3 @@ No subas tu `.p12` ni tu `.mobileprovision` al repositorio.
 ## Limitaciones
 
 - El registro de uso es manual en las dos versiones.
-- El bloqueo de una sesión se quita al abrir la app después de que termine. Hacerlo en segundo plano requiere una extensión Device Activity con su propio perfil.

@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "2.0"
+    CURRENT_PROJECT_VERSION: "2"
     TARGETED_DEVICE_FAMILY: "1"
     GENERATE_INFOPLIST_FILE: YES
     INFOPLIST_KEY_UILaunchScreen_Generation: YES
@@ -28,15 +28,47 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Enfoque
     scheme: {}
 
-  # Version con bloqueo: el perfil debe incluir com.apple.developer.family-controls.
+  # Bloqueo estricto con rebloqueo automatico al terminar el descanso.
   EnfoqueScreenTime:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    dependencies:
+      - target: Rebloqueo
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.enfoque.screentime
+        INFOPLIST_KEY_CFBundleDisplayName: Enfoque ST
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SCREENTIME MONITOR"
+        CODE_SIGN_ENTITLEMENTS: ScreenTime.entitlements
+    scheme: {}
+
+  # Igual, pero sin extension: el bloqueo vuelve al abrir la app.
+  EnfoqueScreenTimeLite:
     type: application
     platform: iOS
     sources: [Sources]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.enfoque.screentime
+        PRODUCT_BUNDLE_IDENTIFIER: com.enfoque.screentimelite
         INFOPLIST_KEY_CFBundleDisplayName: Enfoque ST
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SCREENTIME"
         CODE_SIGN_ENTITLEMENTS: ScreenTime.entitlements
     scheme: {}
+
+  Rebloqueo:
+    type: app-extension
+    platform: iOS
+    sources: [Extension, Sources/Shared]
+    info:
+      path: Extension/Info.plist
+      properties:
+        CFBundleDisplayName: Rebloqueo
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.deviceactivity.monitor-extension
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).Monitor
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.enfoque.screentime.rebloqueo
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SCREENTIME"
+        CODE_SIGN_ENTITLEMENTS: ScreenTime.entitlements

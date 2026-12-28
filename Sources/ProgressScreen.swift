@@ -3,6 +3,9 @@ import SwiftUI
 
 struct ProgressScreen: View {
     @EnvironmentObject private var store: Store
+    #if SCREENTIME
+    @EnvironmentObject private var blocker: Blocker
+    #endif
 
     var body: some View {
         let days = store.data.lastDays(7, today: Date(), calendar: .current)
@@ -18,6 +21,22 @@ struct ProgressScreen: View {
                 } footer: {
                     Text("Días seguidos cumpliendo tu meta de enfoque.")
                 }
+
+                #if SCREENTIME
+                Section("Bloqueo hoy") {
+                    let blocked = Int(blocker.state.blockedSeconds(on: Date(), now: Date(), calendar: .current) / 60)
+                    HStack {
+                        Label("Tiempo bloqueado", systemImage: "lock.fill")
+                        Spacer()
+                        Text(blocked >= 60 ? "\(blocked / 60) h \(blocked % 60) min" : "\(blocked) min").bold()
+                    }
+                    HStack {
+                        Label("Descansos", systemImage: "cup.and.saucer.fill")
+                        Spacer()
+                        Text("\(blocker.state.breakCount(on: Date(), calendar: .current))").bold()
+                    }
+                }
+                #endif
 
                 Section("Enfoque, últimos 7 días (min)") {
                     chart(days, value: \.focusMinutes, goal: store.data.focusGoalMinutes, color: .indigo)
