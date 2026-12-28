@@ -2,36 +2,44 @@ import DeviceActivity
 import Foundation
 import ManagedSettings
 
-/// Vuelve a bloquear las apps cuando termina el descanso, aunque la app este cerrada.
+/// Quita el bloqueo al empezar el horario libre y lo vuelve a poner al terminar
+/// el horario libre o un descanso, aunque la app este cerrada.
 final class Monitor: DeviceActivityMonitor {
-    private let key = "rebloqueo.tokens"
+    private let tokensKey = "rebloqueo.tokens"
+    private let windowKey = "rebloqueo.horario"
 
     override func intervalDidStart(for activity: DeviceActivityName) {
         super.intervalDidStart(for: activity)
-        guard activity == .descanso, let tokens = tokensFromEvents(activity),
-              let data = try? JSONEncoder().encode(tokens) else { return }
-        UserDefaults.standard.set(data, forKey: key)
+        let (tokens, window) = load(activity)
+        if activity.isLibre, window?.contains(Date(), calendar: .current) ?? true {
+            Shield.clear()
+        }
+        _ = tokens
     }
 
     override func intervalDidEnd(for activity: DeviceActivityName) {
         super.intervalDidEnd(for: activity)
-        guard activity == .descanso else { return }
-        let saved = UserDefaults.standard.data(forKey: key)
-            .flatMap { try? JSONDecoder().decode(ShieldTokens.self, from: $0) }
-        guard let tokens = tokensFromEvents(activity) ?? saved else { return }
+        guard activity == .descanso || activity.isLibre else { return }
+        let (tokens, window) = load(activity)
+        // Si un descanso termina dentro del horario libre, todo sigue libre.
+        if window?.contains(Date(), calendar: .current) == true { return }
+        guard let tokens else { return }
         Shield.apply(tokens)
     }
 
-    private func tokensFromEvents(_ activity: DeviceActivityName) -> ShieldTokens? {
-        let events = DeviceActivityCenter().events(for: activity)
-        if let event = events[.seleccionProtegida] {
-            return ShieldTokens(apps: event.applications, categories: event.categories,
-                                domains: event.webDomains, preventRemoval: true)
+    /// Lee los datos de los eventos y guarda una copia por si luego no estan disponibles.
+    private func load(_ activity: DeviceActivityName) -> (ShieldTokens?, FreeWindow?) {
+        let defaults = UserDefaults.standard
+        let decoded = Shield.decode(DeviceActivityCenter().events(for: activity))
+        if let tokens = decoded.tokens, let data = try? JSONEncoder().encode(tokens) {
+            defaults.set(data, forKey: tokensKey)
         }
-        if let event = events[.seleccion] {
-            return ShieldTokens(apps: event.applications, categories: event.categories,
-                                domains: event.webDomains, preventRemoval: false)
+        if let window = decoded.window {
+            defaults.set(window.code, forKey: windowKey)
         }
-        return nil
+        let tokens = decoded.tokens ?? defaults.data(forKey: tokensKey)
+            .flatMap { try? JSONDecoder().decode(ShieldTokens.self, from: $0) }
+        let window = decoded.window ?? defaults.string(forKey: windowKey).flatMap(FreeWindow.init(code:))
+        return (tokens, window)
     }
 }

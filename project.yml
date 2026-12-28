@@ -59,7 +59,7 @@ targets:
   Rebloqueo:
     type: app-extension
     platform: iOS
-    sources: [Extension, Sources/Shared]
+    sources: [Extension, Sources/Shared, Sources/Core/FreeWindow.swift]
     info:
       path: Extension/Info.plist
       properties:

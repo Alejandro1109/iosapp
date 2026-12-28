@@ -16,11 +16,20 @@ final class Blocker: ObservableObject {
     @Published var preventRemoval: Bool {
         didSet { defaults.set(preventRemoval, forKey: Keys.removal) }
     }
+    /// Solo se puede cambiar con el bloqueo desactivado.
+    @Published var window: FreeWindow {
+        didSet {
+            if window != oldValue, let data = try? JSONEncoder().encode(window) {
+                defaults.set(data, forKey: Keys.window)
+            }
+        }
+    }
 
     private enum Keys {
         static let selection = "estricto.seleccion"
         static let state = "estricto.estado"
         static let removal = "estricto.noborrar"
+        static let window = "estricto.horario"
         static let oldSelection = "bloqueo.seleccion"
     }
 
@@ -36,8 +45,10 @@ final class Blocker: ObservableObject {
         state = saved.data(forKey: Keys.state)
             .flatMap { try? JSONDecoder().decode(StrictState.self, from: $0) } ?? StrictState()
         preventRemoval = saved.bool(forKey: Keys.removal)
+        window = saved.data(forKey: Keys.window)
+            .flatMap { try? JSONDecoder().decode(FreeWindow.self, from: $0) } ?? FreeWindow()
 
-        // La version anterior usaba el almacen sin nombre.
+        // La primera version usaba el almacen sin nombre.
         ManagedSettingsStore().clearAllSettings()
 
         subscription = AuthorizationCenter.shared.$authorizationStatus
@@ -45,6 +56,8 @@ final class Blocker: ObservableObject {
             .sink { [weak self] status in
                 self?.authorized = status != .notDetermined && status != .denied
             }
+
+        if state.blocking { scheduleWindow() }
     }
 
     var selectedCount: Int {
@@ -56,6 +69,10 @@ final class Blocker: ObservableObject {
     #else
     let autoRelock = false
     #endif
+
+    func inFreeWindow(at date: Date) -> Bool {
+        state.blocking && window.contains(date, calendar: .current)
+    }
 
     func requestAccess() async {
         do {
@@ -88,11 +105,13 @@ final class Blocker: ObservableObject {
         if let data = try? JSONEncoder().encode(selection) {
             defaults.set(data, forKey: Keys.selection)
         }
+        if state.blocking { scheduleWindow() }
         apply(force: true)
     }
 
     func activate() {
         guard selectedCount > 0, state.turnOn(now: Date()) else { return }
+        scheduleWindow()
         apply(force: true)
     }
 
@@ -130,6 +149,9 @@ final class Blocker: ObservableObject {
     func deactivate() {
         guard state.turnOff(now: Date()) else { return }
         Notifier.cancel("espera")
+        #if MONITOR
+        DeviceActivityCenter().stopMonitoring(DeviceActivityName.allLibre + [.descanso])
+        #endif
         apply(force: true)
     }
 
@@ -139,7 +161,8 @@ final class Blocker: ObservableObject {
     }
 
     func apply(force: Bool = false) {
-        let on = state.shieldsOn(at: Date()) && selectedCount > 0
+        let now = Date()
+        let on = state.shieldsOn(at: now) && selectedCount > 0 && !window.contains(now, calendar: .current)
         guard force || on != lastApplied else { return }
         lastApplied = on
         if on { Shield.apply(tokens) } else { Shield.clear() }
@@ -149,6 +172,30 @@ final class Blocker: ObservableObject {
         if let data = try? JSONEncoder().encode(state) {
             defaults.set(data, forKey: Keys.state)
         }
+    }
+
+    /// Programa el horario libre para que el bloqueo se quite y vuelva solo.
+    private func scheduleWindow() {
+        #if MONITOR
+        let center = DeviceActivityCenter()
+        center.stopMonitoring(DeviceActivityName.allLibre)
+        guard state.blocking, window.isUsable else { return }
+        let events = Shield.events(tokens, window: window)
+        do {
+            for day in window.days.sorted() {
+                let endDay = window.wraps ? day % 7 + 1 : day
+                let schedule = DeviceActivitySchedule(
+                    intervalStart: DateComponents(hour: window.start / 60, minute: window.start % 60, weekday: day),
+                    intervalEnd: DateComponents(hour: window.end / 60, minute: window.end % 60, weekday: endDay),
+                    repeats: true
+                )
+                try center.startMonitoring(.libre(day), during: schedule, events: events)
+            }
+        } catch {
+            errorMessage = "No se pudo programar el horario libre. Se aplicará cuando abras la app.\n\n"
+                + error.localizedDescription
+        }
+        #endif
     }
 
     private func scheduleRelock(until end: Date) {
@@ -164,17 +211,8 @@ final class Blocker: ObservableObject {
             intervalEnd: calendar.dateComponents(parts, from: end),
             repeats: false
         )
-        let event = DeviceActivityEvent(
-            applications: selection.applicationTokens,
-            categories: selection.categoryTokens,
-            webDomains: selection.webDomainTokens,
-            threshold: DateComponents(hour: 23)
-        )
         do {
-            try center.startMonitoring(
-                .descanso, during: schedule,
-                events: [preventRemoval ? .seleccionProtegida : .seleccion: event]
-            )
+            try center.startMonitoring(.descanso, during: schedule, events: Shield.events(tokens, window: window))
         } catch {
             errorMessage = "No se pudo programar el bloqueo automático. Abre la app al terminar "
                 + "el descanso.\n\n" + error.localizedDescription
