@@ -1,5 +1,6 @@
 #if SCREENTIME
 import DeviceActivity
+import Foundation
 import ManagedSettings
 
 extension ManagedSettingsStore.Name {
