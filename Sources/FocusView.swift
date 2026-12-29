@@ -46,8 +46,8 @@ struct FocusView: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
+            .disabled(startDisabled)
             #if SCREENTIME
-            .disabled(blocker.selectedCount == 0)
             Text(blocker.selectedCount == 0
                  ? "Primero elige tus apps en la pestaña Bloqueo."
                  : "Tus apps elegidas se bloquean al instante durante este tiempo, aunque no hayas llegado a tu límite.")
@@ -96,6 +96,14 @@ struct FocusView: View {
                 }
             #endif
         }
+    }
+
+    private var startDisabled: Bool {
+        #if SCREENTIME
+        return blocker.selectedCount == 0
+        #else
+        return false
+        #endif
     }
 
     private var startTitle: String {
