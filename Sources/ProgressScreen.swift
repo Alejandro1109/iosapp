@@ -31,7 +31,7 @@ struct ProgressScreen: View {
                         Text(blocked >= 60 ? "\(blocked / 60) h \(blocked % 60) min" : "\(blocked) min").bold()
                     }
                     HStack {
-                        Label("Descansos", systemImage: "cup.and.saucer.fill")
+                        Label("Desbloqueos", systemImage: "lock.open.fill")
                         Spacer()
                         Text("\(blocker.state.breakCount(on: Date(), calendar: .current))").bold()
                     }
@@ -41,19 +41,29 @@ struct ProgressScreen: View {
                 Section("Enfoque, últimos 7 días (min)") {
                     chart(days, value: \.focusMinutes, goal: store.data.focusGoalMinutes, color: .indigo)
                 }
+                #if !SCREENTIME
                 Section("Uso anotado, últimos 7 días (min)") {
                     chart(days, value: \.usageMinutes, goal: store.data.usageLimitMinutes, color: .orange)
                 }
+                #endif
 
-                Section("Metas") {
+                Section {
                     Stepper(
-                        "Enfoque: \(store.data.focusGoalMinutes) min al día",
+                        "Meta de enfoque: \(store.data.focusGoalMinutes) min al día",
                         value: $store.data.focusGoalMinutes, in: 10...480, step: 10
                     )
+                    #if !SCREENTIME
                     Stepper(
                         "Límite de uso: \(store.data.usageLimitMinutes) min al día",
                         value: $store.data.usageLimitMinutes, in: 15...720, step: 15
                     )
+                    #endif
+                } header: {
+                    Text("Metas")
+                } footer: {
+                    #if SCREENTIME
+                    Text("El límite diario de tus apps se configura en la pestaña Bloqueo.")
+                    #endif
                 }
             }
             .navigationTitle("Progreso")
