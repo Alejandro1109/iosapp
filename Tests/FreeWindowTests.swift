@@ -55,6 +55,9 @@ final class FreeWindowTests: XCTestCase {
         w.days = [1, 7]
         XCTAssertEqual(FreeWindow(code: w.code), w)
         XCTAssertNil(FreeWindow(code: "seleccion"))
+        let lock = FreeWindow.lockDefault
+        XCTAssertEqual(FreeWindow(code: lock.code(prefix: "obl"), prefix: "obl"), lock)
+        XCTAssertNil(FreeWindow(code: lock.code(prefix: "obl")))
     }
 
     func testCountingSegmentsSkipFreeTime() {

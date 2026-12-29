@@ -11,11 +11,15 @@ extension DeviceActivityName {
     static let descanso = Self("descanso")
     static let enfoque = Self("enfoque")
     static let emergencia = Self("emergencia")
+    /// weekday 0 = todos los dias con una sola actividad.
     static func libre(_ weekday: Int) -> Self { Self("libre.\(weekday)") }
+    static func obligado(_ weekday: Int) -> Self { Self("obligado.\(weekday)") }
     static func limite(_ weekday: Int, _ segment: Int) -> Self { Self("limite.\(weekday).\(segment)") }
-    static let allLibre = (1...7).map { libre($0) }
-    static let allLimite = (1...7).flatMap { day in (0...1).map { limite(day, $0) } }
+    static let allLibre = (0...7).map { libre($0) }
+    static let allObligado = (0...7).map { obligado($0) }
+    static let allLimite = (0...7).flatMap { day in (0...1).map { limite(day, $0) } }
     var isLibre: Bool { rawValue.hasPrefix("libre.") }
+    var isObligado: Bool { rawValue.hasPrefix("obligado.") }
     var isLimite: Bool { rawValue.hasPrefix("limite.") }
 }
 
@@ -66,6 +70,7 @@ struct BlockStatus: Equatable {
 struct ActivityInfo {
     var tokens: ShieldTokens?
     var window: FreeWindow?
+    var lockWindow: FreeWindow?
     var status: BlockStatus?
 }
 
@@ -99,12 +104,13 @@ enum Shield {
     }
 
     /// La extension no puede leer los datos de la app, asi que se los pasamos en los eventos.
-    static func events(_ tokens: ShieldTokens, window: FreeWindow, status: BlockStatus)
+    static func events(_ tokens: ShieldTokens, window: FreeWindow, lockWindow: FreeWindow, status: BlockStatus)
         -> [DeviceActivityEvent.Name: DeviceActivityEvent] {
         let info = event(tokens, minutes: 23 * 60)
         return [
             tokens.preventRemoval ? .seleccionProtegida : .seleccion: info,
             DeviceActivityEvent.Name(window.code): info,
+            DeviceActivityEvent.Name(lockWindow.code(prefix: "obl")): info,
             DeviceActivityEvent.Name(status.code): info,
         ]
     }
@@ -118,9 +124,9 @@ enum Shield {
         return values.sorted()
     }
 
-    static func limitEvents(_ tokens: ShieldTokens, window: FreeWindow, status: BlockStatus)
+    static func limitEvents(_ tokens: ShieldTokens, window: FreeWindow, lockWindow: FreeWindow, status: BlockStatus)
         -> [DeviceActivityEvent.Name: DeviceActivityEvent] {
-        var result = events(tokens, window: window, status: status)
+        var result = events(tokens, window: window, lockWindow: lockWindow, status: status)
         for minutes in usageThresholds(limit: max(status.mode, 1)) {
             result[.uso(minutes)] = event(tokens, minutes: minutes)
         }
@@ -138,6 +144,8 @@ enum Shield {
                 info.status = status
             } else if let window = FreeWindow(code: name.rawValue) {
                 info.window = window
+            } else if let lock = FreeWindow(code: name.rawValue, prefix: "obl") {
+                info.lockWindow = lock
             }
         }
         return info

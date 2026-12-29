@@ -53,6 +53,9 @@ struct BlockView: View {
                     } else if let end = blocker.focusEnd, blocker.focusActive(at: now) {
                         banner(icon: "timer", color: .indigo, title: clock(end.timeIntervalSince(now)),
                                text: "Bloqueo inmediato de la pestaña Enfoque.")
+                    } else if blocker.inLockWindow(at: now) {
+                        banner(icon: "sunrise.fill", color: .purple, title: "Horario bloqueado",
+                               text: lockText(now: now))
                     } else if blocker.inFreeWindow(at: now) {
                         freeDial(now: now)
                     } else {
@@ -66,7 +69,12 @@ struct BlockView: View {
                         Text(message).font(.footnote).foregroundStyle(.red)
                     }
                     settings(phase)
-                    windowSettings
+                    windowCard(\.lockWindow, title: "Horario bloqueado", icon: "sunrise",
+                               text: "En este horario tus apps se bloquean sí o sí. Solo funciona la emergencia.")
+                    windowCard(\.window, title: "Horario libre", icon: "briefcase",
+                               text: blocker.autoRelock
+                                   ? "En este horario tus apps están libres y el tiempo que las uses no se suma al límite."
+                                   : "En este horario tus apps se desbloquean al abrir la app.")
                 }
                 .padding(20)
             }
@@ -145,6 +153,13 @@ struct BlockView: View {
         .padding(.vertical, 36)
         .frame(maxWidth: .infinity)
         .background(RoundedRectangle(cornerRadius: 28).fill(color.opacity(0.14)))
+    }
+
+    private func lockText(now: Date) -> String {
+        guard let end = blocker.lockWindow.endDate(after: now, calendar: .current) else {
+            return "Tus apps están bloqueadas."
+        }
+        return "Tus apps están bloqueadas hasta las \(end.formatted(date: .omitted, time: .shortened))."
     }
 
     private func freeDial(now: Date) -> some View {
@@ -330,20 +345,25 @@ struct BlockView: View {
     private static let dayOrder = [2, 3, 4, 5, 6, 7, 1]
     private static let dayLetters = [1: "D", 2: "L", 3: "M", 4: "X", 5: "J", 6: "V", 7: "S"]
 
-    private var windowSettings: some View {
+    private func windowCard(
+        _ path: ReferenceWritableKeyPath<Blocker, FreeWindow>, title: String, icon: String, text: String
+    ) -> some View {
         let locked = blocker.state.blocking
+        let value = blocker[keyPath: path]
         return VStack(alignment: .leading, spacing: 16) {
-            Toggle(isOn: $blocker.window.enabled) {
-                Label("Horario libre", systemImage: "briefcase")
+            Toggle(isOn: Binding(get: { blocker[keyPath: path].enabled },
+                                 set: { blocker[keyPath: path].enabled = $0 })) {
+                Label(title, systemImage: icon)
             }
-            if blocker.window.enabled {
-                DatePicker("Desde", selection: timeBinding(\.start), displayedComponents: .hourAndMinute)
-                DatePicker("Hasta", selection: timeBinding(\.end), displayedComponents: .hourAndMinute)
+            if value.enabled {
+                DatePicker("Desde", selection: timeBinding(path, \.start), displayedComponents: .hourAndMinute)
+                DatePicker("Hasta", selection: timeBinding(path, \.end), displayedComponents: .hourAndMinute)
                 HStack(spacing: 6) {
                     ForEach(Self.dayOrder, id: \.self) { day in
-                        let on = blocker.window.days.contains(day)
+                        let on = value.days.contains(day)
                         Button {
-                            if on { blocker.window.days.remove(day) } else { blocker.window.days.insert(day) }
+                            if on { blocker[keyPath: path].days.remove(day) }
+                            else { blocker[keyPath: path].days.insert(day) }
                         } label: {
                             Text(Self.dayLetters[day] ?? "")
                                 .font(.subheadline.bold())
@@ -356,11 +376,7 @@ struct BlockView: View {
                 }
                 .frame(maxWidth: .infinity)
             }
-            Text(locked
-                 ? "Para cambiar el horario primero tienes que desactivar el bloqueo."
-                 : (blocker.autoRelock
-                    ? "En este horario tus apps están libres y el tiempo que las uses no se suma al límite."
-                    : "En este horario tus apps se desbloquean al abrir la app, y se vuelven a bloquear la siguiente vez que la abras."))
+            Text(locked ? "Para cambiar este horario primero tienes que desactivar el bloqueo." : text)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -369,15 +385,17 @@ struct BlockView: View {
         .background(RoundedRectangle(cornerRadius: 20).fill(Color(.secondarySystemBackground)))
     }
 
-    private func timeBinding(_ keyPath: WritableKeyPath<FreeWindow, Int>) -> Binding<Date> {
+    private func timeBinding(
+        _ path: ReferenceWritableKeyPath<Blocker, FreeWindow>, _ field: WritableKeyPath<FreeWindow, Int>
+    ) -> Binding<Date> {
         Binding(
             get: {
                 Calendar.current.startOfDay(for: Date())
-                    .addingTimeInterval(Double(blocker.window[keyPath: keyPath]) * 60)
+                    .addingTimeInterval(Double(blocker[keyPath: path][keyPath: field]) * 60)
             },
             set: { date in
                 let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
-                blocker.window[keyPath: keyPath] = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+                blocker[keyPath: path][keyPath: field] = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
             }
         )
     }

@@ -10,6 +10,7 @@ final class Monitor: DeviceActivityMonitor {
     private enum Keys {
         static let tokens = "rebloqueo.tokens"
         static let window = "rebloqueo.horario"
+        static let lockWindow = "rebloqueo.obligado"
         static let mode = "rebloqueo.modo"
         static let focusEnd = "rebloqueo.enfoque"
         static let emergencyEnd = "rebloqueo.emergencia"
@@ -33,7 +34,8 @@ final class Monitor: DeviceActivityMonitor {
         let info = load(activity)
         if activity.isLimite {
             // Termina un tramo que cuenta: empieza el horario libre o se acaba el dia.
-            if focusActive(Date()) && !emergencyActive(Date()) { return }
+            let now = Date()
+            if !emergencyActive(now), focusActive(now) || inLockWindow(info, now) { return }
             Shield.clear()
             return
         }
@@ -70,10 +72,20 @@ final class Monitor: DeviceActivityMonitor {
         defaults.double(forKey: Keys.emergencyEnd) > now.timeIntervalSince1970
     }
 
+    private func currentMode() -> Int {
+        defaults.object(forKey: Keys.mode) == nil ? -1 : defaults.integer(forKey: Keys.mode)
+    }
+
+    /// Horario bloqueado si o si: solo cuenta con el bloqueo activado.
+    private func inLockWindow(_ info: ActivityInfo, _ now: Date) -> Bool {
+        currentMode() >= 0 && info.lockWindow?.contains(now, calendar: .current) == true
+    }
+
     private func shouldBlock(_ info: ActivityInfo, now: Date) -> Bool {
         if emergencyActive(now) { return false }
         if focusActive(now) { return true }
-        let mode = defaults.object(forKey: Keys.mode) == nil ? -1 : defaults.integer(forKey: Keys.mode)
+        if inLockWindow(info, now) { return true }
+        let mode = currentMode()
         guard mode >= 0 else { return false }
         if info.window?.contains(now, calendar: .current) == true { return false }
         if mode == 0 { return true }
@@ -122,7 +134,12 @@ final class Monitor: DeviceActivityMonitor {
         if let window = info.window {
             defaults.set(window.code, forKey: Keys.window)
         } else {
-            info.window = defaults.string(forKey: Keys.window).flatMap(FreeWindow.init(code:))
+            info.window = defaults.string(forKey: Keys.window).flatMap { FreeWindow(code: $0) }
+        }
+        if let lock = info.lockWindow {
+            defaults.set(lock.code(prefix: "obl"), forKey: Keys.lockWindow)
+        } else {
+            info.lockWindow = defaults.string(forKey: Keys.lockWindow).flatMap { FreeWindow(code: $0, prefix: "obl") }
         }
         if let status = info.status {
             defaults.set(status.mode, forKey: Keys.mode)

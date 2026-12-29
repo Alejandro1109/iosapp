@@ -30,7 +30,17 @@ final class Blocker: ObservableObject {
         static let state = "estricto.estado"
         static let removal = "estricto.noborrar"
         static let window = "estricto.horario"
+        static let lockWindow = "estricto.obligado"
         static let oldSelection = "bloqueo.seleccion"
+    }
+
+    /// Horario en que las apps se bloquean si o si. Solo se cambia con el bloqueo desactivado.
+    @Published var lockWindow: FreeWindow {
+        didSet {
+            if lockWindow != oldValue, let data = try? JSONEncoder().encode(lockWindow) {
+                defaults.set(data, forKey: Keys.lockWindow)
+            }
+        }
     }
 
     /// Fin de la sesion de la pestana Enfoque, que bloquea al instante.
@@ -50,6 +60,8 @@ final class Blocker: ObservableObject {
         preventRemoval = saved.bool(forKey: Keys.removal)
         window = saved.data(forKey: Keys.window)
             .flatMap { try? JSONDecoder().decode(FreeWindow.self, from: $0) } ?? FreeWindow()
+        lockWindow = saved.data(forKey: Keys.lockWindow)
+            .flatMap { try? JSONDecoder().decode(FreeWindow.self, from: $0) } ?? .lockDefault
 
         // La primera version usaba el almacen sin nombre.
         ManagedSettingsStore().clearAllSettings()
@@ -80,6 +92,10 @@ final class Blocker: ObservableObject {
         state.blocking && window.contains(date, calendar: .current)
     }
 
+    func inLockWindow(at date: Date) -> Bool {
+        state.blocking && lockWindow.contains(date, calendar: .current)
+    }
+
     func focusActive(at date: Date) -> Bool {
         (focusEnd ?? .distantPast) > date
     }
@@ -87,7 +103,7 @@ final class Blocker: ObservableObject {
     /// Si en este momento las apps estan (o deberian estar) bloqueadas.
     func isShielding(at now: Date) -> Bool {
         guard selectedCount > 0, !state.emergencyActive(at: now) else { return false }
-        if focusActive(at: now) { return true }
+        if focusActive(at: now) || inLockWindow(at: now) { return true }
         return state.shieldsOn(at: now) && !window.contains(now, calendar: .current)
     }
 
@@ -135,7 +151,7 @@ final class Blocker: ObservableObject {
         updated.normalize(now: now)
         // La extension bloquea al llegar al limite; la app se entera viendo el bloqueo puesto.
         if updated.limitMode, updated.blocking, updated.phase(at: now) == .counting,
-           !window.contains(now, calendar: .current), !focusActive(at: now),
+           !window.contains(now, calendar: .current), !focusActive(at: now), !inLockWindow(at: now),
            !updated.emergencyActive(at: now), Shield.isApplied {
             updated.markLimitHit(now: now)
         }
@@ -204,7 +220,8 @@ final class Blocker: ObservableObject {
         Notifier.cancel("espera")
         #if MONITOR
         DeviceActivityCenter().stopMonitoring(
-            DeviceActivityName.allLibre + DeviceActivityName.allLimite + [.descanso]
+            DeviceActivityName.allLibre + DeviceActivityName.allLimite
+                + DeviceActivityName.allObligado + [.descanso]
         )
         #endif
         apply(force: true)
@@ -233,10 +250,16 @@ final class Blocker: ObservableObject {
     private func scheduleAll(onlyIfMissing: Bool = false) {
         #if MONITOR
         let center = DeviceActivityCenter()
+        let active = center.activities
+        let lockMissing = lockWindow.isUsable && !active.contains { $0.isObligado }
         if onlyIfMissing {
-            let active = center.activities
-            let expected = state.limitMode ? active.contains { $0.isLimite } : active.contains { $0.isLibre }
-            if expected || (!state.limitMode && !window.isUsable) { return }
+            let modeMissing = state.limitMode
+                ? !active.contains { $0.isLimite }
+                : window.isUsable && !active.contains { $0.isLibre }
+            if lockMissing { scheduleLock() }
+            if !modeMissing { return }
+        } else {
+            scheduleLock()
         }
         if state.limitMode {
             center.stopMonitoring(DeviceActivityName.allLibre)
@@ -248,24 +271,46 @@ final class Blocker: ObservableObject {
         #endif
     }
 
+    #if MONITOR
+    private func parts(_ minute: Int, weekday: Int) -> DateComponents {
+        let day = weekday == 0 ? nil : weekday
+        if minute >= 1440 { return DateComponents(hour: 23, minute: 59, second: 59, weekday: day) }
+        return DateComponents(hour: minute / 60, minute: minute % 60, weekday: day)
+    }
+
+    /// Un horario semanal; si aplica todos los dias usa una sola actividad diaria.
+    private func scheduleWeekly(_ value: FreeWindow, name: (Int) -> DeviceActivityName) throws {
+        let center = DeviceActivityCenter()
+        let events = Shield.events(tokens, window: window, lockWindow: lockWindow, status: status)
+        let days = value.days.count == 7 ? [0] : value.days.sorted()
+        for day in days {
+            let endDay = day == 0 ? 0 : (value.wraps ? day % 7 + 1 : day)
+            let schedule = DeviceActivitySchedule(
+                intervalStart: parts(value.start, weekday: day),
+                intervalEnd: parts(value.end, weekday: endDay),
+                repeats: true
+            )
+            try center.startMonitoring(name(day), during: schedule, events: events)
+        }
+    }
+    #endif
+
     /// Cuenta el uso sumado de las apps elegidas en los tramos fuera del horario libre.
     private func scheduleLimit() {
         #if MONITOR
         let center = DeviceActivityCenter()
         center.stopMonitoring(DeviceActivityName.allLimite)
         guard state.blocking, state.limitMode else { return }
-        let events = Shield.limitEvents(tokens, window: window, status: status)
+        let events = Shield.limitEvents(tokens, window: window, lockWindow: lockWindow, status: status)
+        let perDay = (1...7).map { window.countingSegments(weekday: $0) }
+        let sameEveryDay = Set(perDay.map { $0.map { "\($0.lowerBound)-\($0.upperBound)" } }).count == 1
+        let days: [(Int, [ClosedRange<Int>])] = sameEveryDay ? [(0, perDay[0])] : (1...7).map { ($0, perDay[$0 - 1]) }
         do {
-            for day in 1...7 {
-                for (index, segment) in window.countingSegments(weekday: day).prefix(2).enumerated() {
-                    let start = segment.lowerBound
-                    let end = segment.upperBound
-                    let endParts = end >= 1440
-                        ? DateComponents(hour: 23, minute: 59, second: 59, weekday: day)
-                        : DateComponents(hour: end / 60, minute: end % 60, weekday: day)
+            for (day, segments) in days {
+                for (index, segment) in segments.prefix(2).enumerated() {
                     let schedule = DeviceActivitySchedule(
-                        intervalStart: DateComponents(hour: start / 60, minute: start % 60, weekday: day),
-                        intervalEnd: endParts,
+                        intervalStart: parts(segment.lowerBound, weekday: day),
+                        intervalEnd: parts(segment.upperBound, weekday: day),
                         repeats: true
                     )
                     try center.startMonitoring(.limite(day, index), during: schedule, events: events)
@@ -280,22 +325,26 @@ final class Blocker: ObservableObject {
     /// Programa el horario libre para que el bloqueo se quite y vuelva solo.
     private func scheduleWindow() {
         #if MONITOR
-        let center = DeviceActivityCenter()
-        center.stopMonitoring(DeviceActivityName.allLibre)
+        DeviceActivityCenter().stopMonitoring(DeviceActivityName.allLibre)
         guard state.blocking, window.isUsable else { return }
-        let events = Shield.events(tokens, window: window, status: status)
         do {
-            for day in window.days.sorted() {
-                let endDay = window.wraps ? day % 7 + 1 : day
-                let schedule = DeviceActivitySchedule(
-                    intervalStart: DateComponents(hour: window.start / 60, minute: window.start % 60, weekday: day),
-                    intervalEnd: DateComponents(hour: window.end / 60, minute: window.end % 60, weekday: endDay),
-                    repeats: true
-                )
-                try center.startMonitoring(.libre(day), during: schedule, events: events)
-            }
+            try scheduleWeekly(window, name: DeviceActivityName.libre)
         } catch {
             errorMessage = "No se pudo programar el horario libre. Se aplicará cuando abras la app.\n\n"
+                + error.localizedDescription
+        }
+        #endif
+    }
+
+    /// Programa el horario bloqueado para que el bloqueo empiece y termine solo.
+    private func scheduleLock() {
+        #if MONITOR
+        DeviceActivityCenter().stopMonitoring(DeviceActivityName.allObligado)
+        guard state.blocking, lockWindow.isUsable else { return }
+        do {
+            try scheduleWeekly(lockWindow, name: DeviceActivityName.obligado)
+        } catch {
+            errorMessage = "No se pudo programar el horario bloqueado. Se aplicará cuando abras la app.\n\n"
                 + error.localizedDescription
         }
         #endif
@@ -316,7 +365,7 @@ final class Blocker: ObservableObject {
             repeats: false
         )
         do {
-            try center.startMonitoring(name, during: schedule, events: Shield.events(tokens, window: window, status: status))
+            try center.startMonitoring(name, during: schedule, events: Shield.events(tokens, window: window, lockWindow: lockWindow, status: status))
         } catch {
             errorMessage = "No se pudo programar el cambio automático del bloqueo. Abre la app "
                 + "cuando termine.\n\n" + error.localizedDescription

@@ -62,15 +62,26 @@ struct FreeWindow: Codable, Equatable {
     }
 
     /// Texto compacto para pasarle el horario a la extension.
-    var code: String {
-        "cfg|\(enabled ? 1 : 0)|\(start)|\(end)|" + days.sorted().map(String.init).joined()
+    var code: String { code(prefix: "cfg") }
+
+    func code(prefix: String) -> String {
+        "\(prefix)|\(enabled ? 1 : 0)|\(start)|\(end)|" + days.sorted().map(String.init).joined()
     }
 
     init() {}
 
-    init?(code: String) {
+    /// Horario en que las apps se bloquean si o si, por ejemplo al despertar.
+    static var lockDefault: FreeWindow {
+        var value = FreeWindow()
+        value.start = 8 * 60
+        value.end = 10 * 60
+        value.days = Set(1...7)
+        return value
+    }
+
+    init?(code: String, prefix: String = "cfg") {
         let parts = code.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 5, parts[0] == "cfg",
+        guard parts.count == 5, parts[0] == prefix,
               let start = Int(parts[2]), let end = Int(parts[3]) else { return nil }
         enabled = parts[1] == "1"
         self.start = start
