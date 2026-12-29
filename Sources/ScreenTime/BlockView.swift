@@ -351,8 +351,8 @@ struct BlockView: View {
         let locked = blocker.state.blocking
         let value = blocker[keyPath: path]
         return VStack(alignment: .leading, spacing: 16) {
-            Toggle(isOn: Binding(get: { blocker[keyPath: path].enabled },
-                                 set: { blocker[keyPath: path].enabled = $0 })) {
+            Toggle(isOn: Binding(get: { value.enabled },
+                                 set: { on in update(path) { $0.enabled = on } })) {
                 Label(title, systemImage: icon)
             }
             if value.enabled {
@@ -362,8 +362,9 @@ struct BlockView: View {
                     ForEach(Self.dayOrder, id: \.self) { day in
                         let on = value.days.contains(day)
                         Button {
-                            if on { blocker[keyPath: path].days.remove(day) }
-                            else { blocker[keyPath: path].days.insert(day) }
+                            update(path) { window in
+                                if on { window.days.remove(day) } else { window.days.insert(day) }
+                            }
                         } label: {
                             Text(Self.dayLetters[day] ?? "")
                                 .font(.subheadline.bold())
@@ -385,17 +386,26 @@ struct BlockView: View {
         .background(RoundedRectangle(cornerRadius: 20).fill(Color(.secondarySystemBackground)))
     }
 
+    private func update(_ path: ReferenceWritableKeyPath<Blocker, FreeWindow>, _ change: (inout FreeWindow) -> Void) {
+        let target: Blocker = blocker
+        var window = target[keyPath: path]
+        change(&window)
+        target[keyPath: path] = window
+    }
+
     private func timeBinding(
         _ path: ReferenceWritableKeyPath<Blocker, FreeWindow>, _ field: WritableKeyPath<FreeWindow, Int>
     ) -> Binding<Date> {
         Binding(
             get: {
-                Calendar.current.startOfDay(for: Date())
-                    .addingTimeInterval(Double(blocker[keyPath: path][keyPath: field]) * 60)
+                let window: FreeWindow = blocker[keyPath: path]
+                return Calendar.current.startOfDay(for: Date())
+                    .addingTimeInterval(Double(window[keyPath: field]) * 60)
             },
             set: { date in
                 let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
-                blocker[keyPath: path][keyPath: field] = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+                let minutes = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+                update(path) { $0[keyPath: field] = minutes }
             }
         )
     }
