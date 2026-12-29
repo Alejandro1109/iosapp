@@ -44,14 +44,23 @@ struct BlockView: View {
     private var main: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let phase = blocker.state.phase(at: context.date)
-            let free = blocker.inFreeWindow(at: context.date)
+            let now = context.date
             ScrollView {
                 VStack(spacing: 24) {
-                    if free {
-                        freeDial(now: context.date)
+                    if let end = blocker.state.emergencyEndsAt, blocker.state.emergencyActive(at: now) {
+                        banner(icon: "exclamationmark.triangle.fill", color: .orange, title: "Emergencia",
+                               text: "Apps desbloqueadas por \(clock(end.timeIntervalSince(now))).")
+                    } else if let end = blocker.focusEnd, blocker.focusActive(at: now) {
+                        banner(icon: "timer", color: .indigo, title: clock(end.timeIntervalSince(now)),
+                               text: "Bloqueo inmediato de la pestaña Enfoque.")
+                    } else if blocker.inFreeWindow(at: now) {
+                        freeDial(now: now)
                     } else {
-                        dial(phase, now: context.date)
+                        dial(phase, now: now)
                         actions(phase)
+                    }
+                    if blocker.isShielding(at: now) || blocker.state.emergencyActive(at: now) {
+                        EmergencyCard()
                     }
                     if let message = blocker.errorMessage {
                         Text(message).font(.footnote).foregroundStyle(.red)
@@ -115,6 +124,27 @@ struct BlockView: View {
         .padding(.vertical, 36)
         .frame(maxWidth: .infinity)
         .background(RoundedRectangle(cornerRadius: 28).fill(color(phase).opacity(0.14)))
+    }
+
+    private func banner(icon: String, color: Color, title: String, text: String) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 30, weight: .semibold))
+                .foregroundStyle(color)
+            Text(title)
+                .font(.system(size: 56, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .minimumScaleFactor(0.5)
+                .lineLimit(1)
+            Text(text)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 36)
+        .frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 28).fill(color.opacity(0.14)))
     }
 
     private func freeDial(now: Date) -> some View {

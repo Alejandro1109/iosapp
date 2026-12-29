@@ -32,6 +32,11 @@ struct StrictState: Codable, Equatable {
     var limitMode = true
     var limitMinutes = 60
     var limitHitDay: Date?
+    /// Desbloqueo de emergencia: sin espera, una vez por dia.
+    var emergencyDay: Date?
+    var emergencyEndsAt: Date?
+    var emergencyMinutes = 10
+    static let emergencyRange = 1...20
 
     init() {}
 
@@ -48,6 +53,30 @@ struct StrictState: Codable, Equatable {
         limitMode = try c.decodeIfPresent(Bool.self, forKey: .limitMode) ?? false
         limitMinutes = try c.decodeIfPresent(Int.self, forKey: .limitMinutes) ?? 60
         limitHitDay = try c.decodeIfPresent(Date.self, forKey: .limitHitDay)
+        emergencyDay = try c.decodeIfPresent(Date.self, forKey: .emergencyDay)
+        emergencyEndsAt = try c.decodeIfPresent(Date.self, forKey: .emergencyEndsAt)
+        emergencyMinutes = try c.decodeIfPresent(Int.self, forKey: .emergencyMinutes) ?? 10
+    }
+
+    var clampedEmergencyMinutes: Int {
+        min(max(emergencyMinutes, Self.emergencyRange.lowerBound), Self.emergencyRange.upperBound)
+    }
+
+    func emergencyActive(at now: Date) -> Bool {
+        emergencyEndsAt.map { now < $0 } ?? false
+    }
+
+    func emergencyAvailable(at now: Date, calendar: Calendar = .current) -> Bool {
+        guard let day = emergencyDay else { return true }
+        return !calendar.isDate(day, inSameDayAs: now)
+    }
+
+    @discardableResult
+    mutating func startEmergency(now: Date, calendar: Calendar = .current) -> Bool {
+        guard emergencyAvailable(at: now, calendar: calendar), !emergencyActive(at: now) else { return false }
+        emergencyDay = now
+        emergencyEndsAt = now.addingTimeInterval(Double(clampedEmergencyMinutes) * 60)
+        return true
     }
 
     var readyAt: Date? { requestedAt.map { $0.addingTimeInterval(Self.waitSeconds) } }

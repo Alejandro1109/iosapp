@@ -123,4 +123,16 @@ final class StrictStateTests: XCTestCase {
         XCTAssertFalse(s.limitMode)
         XCTAssertEqual(s.clampedBreakMinutes, 15)
     }
+
+    func testEmergencyOncePerDay() {
+        var s = StrictState()
+        s.emergencyMinutes = 50
+        XCTAssertEqual(s.clampedEmergencyMinutes, 20)
+        s.emergencyMinutes = 5
+        XCTAssertTrue(s.startEmergency(now: at(0), calendar: utc))
+        XCTAssertTrue(s.emergencyActive(at: at(4)))
+        XCTAssertFalse(s.emergencyActive(at: at(5)))
+        XCTAssertFalse(s.startEmergency(now: at(60), calendar: utc))
+        XCTAssertTrue(s.startEmergency(now: t0.addingTimeInterval(86_400), calendar: utc))
+    }
 }

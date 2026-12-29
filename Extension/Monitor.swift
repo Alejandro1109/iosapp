@@ -3,15 +3,16 @@ import Foundation
 import ManagedSettings
 import UserNotifications
 
-/// Pone y quita el bloqueo aunque la app este cerrada:
-/// - Limite diario: suma el uso de las apps elegidas y las bloquea al llegar al limite.
-/// - Horario libre y fin de los desbloqueos temporales.
+/// Pone y quita el bloqueo aunque la app este cerrada: limite diario sumado,
+/// horario libre, bloqueo inmediato y fin de desbloqueos (temporal o de emergencia).
 final class Monitor: DeviceActivityMonitor {
     private let defaults = UserDefaults.standard
     private enum Keys {
         static let tokens = "rebloqueo.tokens"
         static let window = "rebloqueo.horario"
-        static let limit = "rebloqueo.limite"
+        static let mode = "rebloqueo.modo"
+        static let focusEnd = "rebloqueo.enfoque"
+        static let emergencyEnd = "rebloqueo.emergencia"
         static let day = "limite.dia"
         static let used = "limite.usado"
         static let hit = "limite.alcanzado"
@@ -21,41 +22,30 @@ final class Monitor: DeviceActivityMonitor {
     override func intervalDidStart(for activity: DeviceActivityName) {
         super.intervalDidStart(for: activity)
         let info = load(activity)
-        if activity.isLibre {
-            if info.window?.contains(Date(), calendar: .current) ?? true { Shield.clear() }
-        } else if activity.isLimite {
-            resetIfNewDay()
-            if defaults.bool(forKey: Keys.hit), let tokens = info.tokens {
-                Shield.apply(tokens)
-            } else {
-                Shield.clear()
-            }
-        }
+        if activity.isLimite { resetIfNewDay() }
+        // Al empezar un desbloqueo la app ya quito el bloqueo.
+        guard activity != .descanso, activity != .emergencia else { return }
+        update(info)
     }
 
     override func intervalDidEnd(for activity: DeviceActivityName) {
         super.intervalDidEnd(for: activity)
         let info = load(activity)
         if activity.isLimite {
-            // Termina el tramo que cuenta: empieza el horario libre o se acaba el dia.
+            // Termina un tramo que cuenta: empieza el horario libre o se acaba el dia.
+            if focusActive(Date()) && !emergencyActive(Date()) { return }
             Shield.clear()
             return
         }
-        guard activity == .descanso || activity.isLibre else { return }
-        if info.window?.contains(Date(), calendar: .current) == true { return }
-        if (info.limit ?? 0) > 0 {
-            resetIfNewDay()
-            guard defaults.bool(forKey: Keys.hit) else { return }
-        }
-        guard let tokens = info.tokens else { return }
-        Shield.apply(tokens)
+        update(info)
     }
 
     override func eventDidReachThreshold(_ event: DeviceActivityEvent.Name, activity: DeviceActivityName) {
         super.eventDidReachThreshold(event, activity: activity)
         guard activity.isLimite, let minutes = event.usageMinutes else { return }
         let info = load(activity)
-        guard let limit = info.limit, limit > 0 else { return }
+        let limit = defaults.integer(forKey: Keys.mode)
+        guard limit > 0 else { return }
         resetIfNewDay()
 
         var used = defaults.dictionary(forKey: Keys.used) as? [String: Int] ?? [:]
@@ -65,10 +55,37 @@ final class Monitor: DeviceActivityMonitor {
 
         if total >= limit {
             defaults.set(true, forKey: Keys.hit)
-            if let tokens = info.tokens { Shield.apply(tokens) }
+            update(info)
         } else if limit > 15, limit - total <= 15, !defaults.bool(forKey: Keys.warned) {
             defaults.set(true, forKey: Keys.warned)
             notify(remaining: limit - total)
+        }
+    }
+
+    private func focusActive(_ now: Date) -> Bool {
+        defaults.double(forKey: Keys.focusEnd) > now.timeIntervalSince1970
+    }
+
+    private func emergencyActive(_ now: Date) -> Bool {
+        defaults.double(forKey: Keys.emergencyEnd) > now.timeIntervalSince1970
+    }
+
+    private func shouldBlock(_ info: ActivityInfo, now: Date) -> Bool {
+        if emergencyActive(now) { return false }
+        if focusActive(now) { return true }
+        let mode = defaults.object(forKey: Keys.mode) == nil ? -1 : defaults.integer(forKey: Keys.mode)
+        guard mode >= 0 else { return false }
+        if info.window?.contains(now, calendar: .current) == true { return false }
+        if mode == 0 { return true }
+        resetIfNewDay()
+        return defaults.bool(forKey: Keys.hit)
+    }
+
+    private func update(_ info: ActivityInfo) {
+        if shouldBlock(info, now: Date()), let tokens = info.tokens {
+            Shield.apply(tokens)
+        } else {
+            Shield.clear()
         }
     }
 
@@ -93,6 +110,7 @@ final class Monitor: DeviceActivityMonitor {
     }
 
     /// Lee los datos de los eventos y guarda una copia por si luego no estan disponibles.
+    /// Se queda con el estado mas reciente que le haya mandado la app.
     private func load(_ activity: DeviceActivityName) -> ActivityInfo {
         var info = Shield.decode(DeviceActivityCenter().events(for: activity))
         if let tokens = info.tokens, let data = try? JSONEncoder().encode(tokens) {
@@ -106,10 +124,14 @@ final class Monitor: DeviceActivityMonitor {
         } else {
             info.window = defaults.string(forKey: Keys.window).flatMap(FreeWindow.init(code:))
         }
-        if let limit = info.limit {
-            defaults.set(limit, forKey: Keys.limit)
-        } else if defaults.object(forKey: Keys.limit) != nil {
-            info.limit = defaults.integer(forKey: Keys.limit)
+        if let status = info.status {
+            defaults.set(status.mode, forKey: Keys.mode)
+            if let end = status.focusEnd?.timeIntervalSince1970, end > defaults.double(forKey: Keys.focusEnd) {
+                defaults.set(end, forKey: Keys.focusEnd)
+            }
+            if let end = status.emergencyEnd?.timeIntervalSince1970, end > defaults.double(forKey: Keys.emergencyEnd) {
+                defaults.set(end, forKey: Keys.emergencyEnd)
+            }
         }
         return info
     }

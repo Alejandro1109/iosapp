@@ -2,6 +2,9 @@ import SwiftUI
 
 struct FocusView: View {
     @EnvironmentObject private var store: Store
+    #if SCREENTIME
+    @EnvironmentObject private var blocker: Blocker
+    #endif
     @AppStorage("enfoque.minutes") private var minutes = 25
     @State private var confirmStop = false
     private let presets = [15, 25, 45, 60]
@@ -39,10 +42,19 @@ struct FocusView: View {
             Button {
                 store.start(minutes: minutes)
             } label: {
-                Text("Empezar").frame(maxWidth: .infinity)
+                Text(startTitle).frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
+            #if SCREENTIME
+            .disabled(blocker.selectedCount == 0)
+            Text(blocker.selectedCount == 0
+                 ? "Primero elige tus apps en la pestaña Bloqueo."
+                 : "Tus apps elegidas se bloquean al instante durante este tiempo, aunque no hayas llegado a tu límite.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            #endif
         }
     }
 
@@ -65,6 +77,12 @@ struct FocusView: View {
             }
             .frame(width: 260, height: 260)
 
+            #if SCREENTIME
+            Text("Apps bloqueadas hasta que termine la sesión.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            EmergencyCard()
+            #else
             Button("Terminar antes", role: .destructive) { confirmStop = true }
                 .buttonStyle(.bordered)
                 .controlSize(.large)
@@ -76,7 +94,16 @@ struct FocusView: View {
                 } message: {
                     Text("Se guardará el tiempo que llevas si es de al menos un minuto.")
                 }
+            #endif
         }
+    }
+
+    private var startTitle: String {
+        #if SCREENTIME
+        return "Bloquear \(minutes) min"
+        #else
+        return "Empezar"
+        #endif
     }
 
     private var todayGoal: some View {

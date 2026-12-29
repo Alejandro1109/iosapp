@@ -51,11 +51,15 @@ struct RootView: View {
         .onChange(of: scenePhase) { phase in
             if phase == .active { refresh() }
         }
+        #if SCREENTIME
+        .onChange(of: store.data.active) { _ in refresh() }
+        #endif
     }
 
     private func refresh() {
         store.finishIfDue()
         #if SCREENTIME
+        blocker.setFocus(end: store.data.active?.end)
         blocker.refresh()
         #endif
     }

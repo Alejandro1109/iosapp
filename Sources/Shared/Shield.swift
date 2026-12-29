@@ -9,6 +9,8 @@ extension ManagedSettingsStore.Name {
 
 extension DeviceActivityName {
     static let descanso = Self("descanso")
+    static let enfoque = Self("enfoque")
+    static let emergencia = Self("emergencia")
     static func libre(_ weekday: Int) -> Self { Self("libre.\(weekday)") }
     static func limite(_ weekday: Int, _ segment: Int) -> Self { Self("limite.\(weekday).\(segment)") }
     static let allLibre = (1...7).map { libre($0) }
@@ -21,7 +23,6 @@ extension DeviceActivityEvent.Name {
     static let seleccion = Self("seleccion")
     static let seleccionProtegida = Self("seleccion.protegida")
     static func uso(_ minutes: Int) -> Self { Self("uso.\(minutes)") }
-    static func modo(_ limit: Int) -> Self { Self("modo|\(limit)") }
 
     var usageMinutes: Int? {
         rawValue.hasPrefix("uso.") ? Int(rawValue.dropFirst(4)) : nil
@@ -35,11 +36,37 @@ struct ShieldTokens: Codable {
     var preventRemoval: Bool
 }
 
+/// Lo que la extension necesita saber de la app para decidir si bloquear.
+struct BlockStatus: Equatable {
+    /// -1: bloqueo apagado; 0: bloquear siempre; >0: minutos del limite diario.
+    var mode: Int
+    var focusEnd: Date?
+    var emergencyEnd: Date?
+
+    var code: String {
+        "estado|\(mode)|\(Int(focusEnd?.timeIntervalSince1970 ?? 0))|\(Int(emergencyEnd?.timeIntervalSince1970 ?? 0))"
+    }
+
+    init(mode: Int, focusEnd: Date?, emergencyEnd: Date?) {
+        self.mode = mode
+        self.focusEnd = focusEnd
+        self.emergencyEnd = emergencyEnd
+    }
+
+    init?(code: String) {
+        let parts = code.split(separator: "|").map(String.init)
+        guard parts.count == 4, parts[0] == "estado", let mode = Int(parts[1]),
+              let focus = Double(parts[2]), let emergency = Double(parts[3]) else { return nil }
+        self.mode = mode
+        focusEnd = focus > 0 ? Date(timeIntervalSince1970: focus) : nil
+        emergencyEnd = emergency > 0 ? Date(timeIntervalSince1970: emergency) : nil
+    }
+}
+
 struct ActivityInfo {
     var tokens: ShieldTokens?
     var window: FreeWindow?
-    /// Minutos del limite diario; 0 en el modo "bloquear siempre".
-    var limit: Int?
+    var status: BlockStatus?
 }
 
 /// Lo usan la app y la extension, que comparten el mismo almacen con nombre.
@@ -72,13 +99,13 @@ enum Shield {
     }
 
     /// La extension no puede leer los datos de la app, asi que se los pasamos en los eventos.
-    static func events(_ tokens: ShieldTokens, window: FreeWindow, limit: Int)
+    static func events(_ tokens: ShieldTokens, window: FreeWindow, status: BlockStatus)
         -> [DeviceActivityEvent.Name: DeviceActivityEvent] {
         let info = event(tokens, minutes: 23 * 60)
         return [
             tokens.preventRemoval ? .seleccionProtegida : .seleccion: info,
             DeviceActivityEvent.Name(window.code): info,
-            .modo(limit): info,
+            DeviceActivityEvent.Name(status.code): info,
         ]
     }
 
@@ -91,10 +118,10 @@ enum Shield {
         return values.sorted()
     }
 
-    static func limitEvents(_ tokens: ShieldTokens, window: FreeWindow, limit: Int)
+    static func limitEvents(_ tokens: ShieldTokens, window: FreeWindow, status: BlockStatus)
         -> [DeviceActivityEvent.Name: DeviceActivityEvent] {
-        var result = events(tokens, window: window, limit: limit)
-        for minutes in usageThresholds(limit: limit) {
+        var result = events(tokens, window: window, status: status)
+        for minutes in usageThresholds(limit: max(status.mode, 1)) {
             result[.uso(minutes)] = event(tokens, minutes: minutes)
         }
         return result
@@ -107,8 +134,8 @@ enum Shield {
                 info.tokens = ShieldTokens(apps: event.applications, categories: event.categories,
                                            domains: event.webDomains,
                                            preventRemoval: name == .seleccionProtegida)
-            } else if name.rawValue.hasPrefix("modo|") {
-                info.limit = Int(name.rawValue.dropFirst(5))
+            } else if let status = BlockStatus(code: name.rawValue) {
+                info.status = status
             } else if let window = FreeWindow(code: name.rawValue) {
                 info.window = window
             }

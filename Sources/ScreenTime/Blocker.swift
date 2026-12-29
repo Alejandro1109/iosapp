@@ -33,6 +33,9 @@ final class Blocker: ObservableObject {
         static let oldSelection = "bloqueo.seleccion"
     }
 
+    /// Fin de la sesion de la pestana Enfoque, que bloquea al instante.
+    @Published private(set) var focusEnd: Date?
+
     private let defaults = UserDefaults.standard
     private var lastApplied: Bool?
     private var subscription: AnyCancellable?
@@ -77,6 +80,44 @@ final class Blocker: ObservableObject {
         state.blocking && window.contains(date, calendar: .current)
     }
 
+    func focusActive(at date: Date) -> Bool {
+        (focusEnd ?? .distantPast) > date
+    }
+
+    /// Si en este momento las apps estan (o deberian estar) bloqueadas.
+    func isShielding(at now: Date) -> Bool {
+        guard selectedCount > 0, !state.emergencyActive(at: now) else { return false }
+        if focusActive(at: now) { return true }
+        return state.shieldsOn(at: now) && !window.contains(now, calendar: .current)
+    }
+
+    private var status: BlockStatus {
+        BlockStatus(
+            mode: state.blocking ? (state.limitMode ? state.limitMinutes : 0) : -1,
+            focusEnd: focusEnd,
+            emergencyEnd: state.emergencyEndsAt
+        )
+    }
+
+    /// La llama la app cuando empieza o termina una sesion de Enfoque.
+    func setFocus(end: Date?) {
+        guard end != focusEnd else { return }
+        focusEnd = end
+        if let end, end > Date() { scheduleOneShot(.enfoque, until: end) }
+        apply(force: true)
+    }
+
+    func startEmergency() {
+        guard isShielding(at: Date()), state.startEmergency(now: Date()),
+              let end = state.emergencyEndsAt else { return }
+        scheduleOneShot(.emergencia, until: end)
+        Notifier.schedule(id: "emergencia", title: "Terminó el desbloqueo de emergencia",
+                          body: autoRelock ? "Tus apps vuelven a estar bloqueadas."
+                              : "Abre Enfoque para volver a bloquear tus apps.",
+                          at: end)
+        apply(force: true)
+    }
+
     func requestAccess() async {
         do {
             try await AuthorizationCenter.shared.requestAuthorization(for: .individual)
@@ -94,7 +135,8 @@ final class Blocker: ObservableObject {
         updated.normalize(now: now)
         // La extension bloquea al llegar al limite; la app se entera viendo el bloqueo puesto.
         if updated.limitMode, updated.blocking, updated.phase(at: now) == .counting,
-           !window.contains(now, calendar: .current), Shield.isApplied {
+           !window.contains(now, calendar: .current), !focusActive(at: now),
+           !updated.emergencyActive(at: now), Shield.isApplied {
             updated.markLimitHit(now: now)
         }
         if updated != state { state = updated }
@@ -140,7 +182,7 @@ final class Blocker: ObservableObject {
 
     func startBreak() {
         guard state.startBreak(now: Date()), let end = state.breakEndsAt else { return }
-        scheduleRelock(until: end)
+        scheduleOneShot(.descanso, until: end)
         Notifier.schedule(id: "descanso", title: "Se terminó el desbloqueo",
                           body: autoRelock ? "Tus apps vuelven a estar bloqueadas."
                               : "Abre Enfoque para volver a bloquear tus apps.",
@@ -174,8 +216,7 @@ final class Blocker: ObservableObject {
     }
 
     func apply(force: Bool = false) {
-        let now = Date()
-        let on = state.shieldsOn(at: now) && selectedCount > 0 && !window.contains(now, calendar: .current)
+        let on = isShielding(at: Date())
         guard force || on != lastApplied else { return }
         lastApplied = on
         if on { Shield.apply(tokens) } else { Shield.clear() }
@@ -186,8 +227,6 @@ final class Blocker: ObservableObject {
             defaults.set(data, forKey: Keys.state)
         }
     }
-
-    private var modeLimit: Int { state.limitMode ? state.limitMinutes : 0 }
 
     /// Programa lo que la extension hace sola. Reprogramar reinicia la cuenta de uso de iOS,
     /// por eso al abrir la app solo se hace si falta.
@@ -215,7 +254,7 @@ final class Blocker: ObservableObject {
         let center = DeviceActivityCenter()
         center.stopMonitoring(DeviceActivityName.allLimite)
         guard state.blocking, state.limitMode else { return }
-        let events = Shield.limitEvents(tokens, window: window, limit: state.limitMinutes)
+        let events = Shield.limitEvents(tokens, window: window, status: status)
         do {
             for day in 1...7 {
                 for (index, segment) in window.countingSegments(weekday: day).prefix(2).enumerated() {
@@ -244,7 +283,7 @@ final class Blocker: ObservableObject {
         let center = DeviceActivityCenter()
         center.stopMonitoring(DeviceActivityName.allLibre)
         guard state.blocking, window.isUsable else { return }
-        let events = Shield.events(tokens, window: window, limit: 0)
+        let events = Shield.events(tokens, window: window, status: status)
         do {
             for day in window.days.sorted() {
                 let endDay = window.wraps ? day % 7 + 1 : day
@@ -262,10 +301,11 @@ final class Blocker: ObservableObject {
         #endif
     }
 
-    private func scheduleRelock(until end: Date) {
+    /// Avisa a la extension cuando termina algo puntual para que decida si bloquear.
+    private func scheduleOneShot(_ name: DeviceActivityName, until end: Date) {
         #if MONITOR
         let center = DeviceActivityCenter()
-        center.stopMonitoring([.descanso])
+        center.stopMonitoring([name])
         let calendar = Calendar.current
         let parts: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
         // iOS exige intervalos de al menos 15 minutos; se adelanta el inicio si hace falta.
@@ -276,10 +316,10 @@ final class Blocker: ObservableObject {
             repeats: false
         )
         do {
-            try center.startMonitoring(.descanso, during: schedule, events: Shield.events(tokens, window: window, limit: modeLimit))
+            try center.startMonitoring(name, during: schedule, events: Shield.events(tokens, window: window, status: status))
         } catch {
-            errorMessage = "No se pudo programar el bloqueo automático. Abre la app al terminar "
-                + "el descanso.\n\n" + error.localizedDescription
+            errorMessage = "No se pudo programar el cambio automático del bloqueo. Abre la app "
+                + "cuando termine.\n\n" + error.localizedDescription
         }
         #endif
     }
