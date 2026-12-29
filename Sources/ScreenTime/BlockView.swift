@@ -62,11 +62,11 @@ struct BlockView: View {
                 .padding(20)
             }
         }
-        .confirmationDialog("¿Pedir un descanso?", isPresented: $confirmRequest, titleVisibility: .visible) {
+        .confirmationDialog(requestTitle, isPresented: $confirmRequest, titleVisibility: .visible) {
             Button("Empezar la espera de 67 min") { blocker.requestBreak() }
-            Button("Seguir bloqueado", role: .cancel) {}
+            Button("Mejor no", role: .cancel) {}
         } message: {
-            Text("Durante la espera todo sigue bloqueado. Después tendrás 10 minutos para empezar el descanso.")
+            Text(requestMessage)
         }
         .confirmationDialog("¿Desactivar el bloqueo?", isPresented: $confirmOff, titleVisibility: .visible) {
             Button("Desactivar", role: .destructive) { blocker.deactivate() }
@@ -74,6 +74,24 @@ struct BlockView: View {
         } message: {
             Text("Para volver a activarlo no hay espera, pero para apagarlo otra vez sí.")
         }
+    }
+
+    private var unlockable: Bool { blocker.state.canUnlock(at: Date()) }
+
+    private var requestTitle: String {
+        unlockable ? "¿Desbloquear tus apps?" : "¿Desactivar el bloqueo?"
+    }
+
+    private var requestMessage: String {
+        unlockable
+            ? "Primero tienes que esperar 67 minutos, con todo bloqueado. Después tendrás 10 minutos para desbloquear tus apps de 1 a 15 minutos."
+            : "Primero tienes que esperar 67 minutos. Después tendrás 10 minutos para desactivarlo."
+    }
+
+    private func duration(_ minutes: Int) -> String {
+        if minutes < 60 { return "\(minutes) min" }
+        let rest = minutes % 60
+        return rest == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(rest) min"
     }
 
     // MARK: - Estado
@@ -124,6 +142,7 @@ struct BlockView: View {
     private func icon(_ phase: StrictPhase) -> String {
         switch phase {
         case .free: return "lock.open.fill"
+        case .counting: return "hourglass.bottomhalf.filled"
         case .blocked: return "lock.fill"
         case .waiting: return "hourglass"
         case .ready: return "checkmark.circle.fill"
@@ -134,6 +153,7 @@ struct BlockView: View {
     private func color(_ phase: StrictPhase) -> Color {
         switch phase {
         case .free: return .gray
+        case .counting: return .indigo
         case .blocked: return .indigo
         case .waiting: return .orange
         case .ready: return .green
@@ -144,6 +164,7 @@ struct BlockView: View {
     private func title(_ phase: StrictPhase, now: Date) -> String {
         switch phase {
         case .free: return "Libre"
+        case .counting: return duration(blocker.state.limitMinutes)
         case .blocked: return "Bloqueado"
         case .waiting(let until), .onBreak(let until): return clock(until.timeIntervalSince(now))
         case .ready: return "Listo"
@@ -154,17 +175,25 @@ struct BlockView: View {
         switch phase {
         case .free:
             return "Elige tus apps y activa el bloqueo."
+        case .counting:
+            return "Es tu límite diario, sumando todas tus apps. Al llegar, se bloquean hasta mañana."
         case .blocked:
-            return "Para tomar un descanso tendrás que esperar 67 minutos."
+            return blocker.state.limitMode
+                ? "Llegaste a tu límite de hoy. Para desbloquear tus apps tienes que esperar 67 minutos."
+                : "Para desbloquear tus apps tienes que esperar 67 minutos."
         case .waiting:
-            return "Esperando tu descanso. Tus apps siguen bloqueadas."
+            return unlockable
+                ? "Esperando para desbloquear. Tus apps siguen bloqueadas."
+                : "Esperando para poder desactivar el bloqueo."
         case .ready(let until):
             let minutes = Int((until.timeIntervalSince(now) / 60).rounded(.up))
-            return "Tienes \(minutes) min para empezar el descanso o desactivar el bloqueo."
+            return unlockable
+                ? "Tienes \(minutes) min para desbloquear tus apps o desactivar el bloqueo."
+                : "Tienes \(minutes) min para desactivar el bloqueo."
         case .onBreak:
             return blocker.autoRelock
-                ? "Descanso. El bloqueo vuelve solo al terminar."
-                : "Descanso. Al terminar, abre Enfoque para volver a bloquear."
+                ? "Apps desbloqueadas. Se vuelven a bloquear solas al terminar."
+                : "Apps desbloqueadas. Al terminar, abre Enfoque para volver a bloquear."
         }
     }
 
@@ -176,17 +205,20 @@ struct BlockView: View {
         case .free:
             primary("Activar bloqueo") { blocker.activate() }
                 .disabled(blocker.selectedCount == 0)
+        case .counting:
+            secondary("Desactivar bloqueo") { confirmRequest = true }
         case .blocked:
-            secondary("Pedir descanso") { confirmRequest = true }
+            secondary("Desbloquear apps") { confirmRequest = true }
         case .waiting:
             secondary("Cancelar espera") { blocker.cancelRequest() }
         case .ready:
             VStack(spacing: 12) {
-                Picker("Duración del descanso", selection: $blocker.state.breakMinutes) {
-                    ForEach(StrictState.breakOptions, id: \.self) { Text("\($0) min").tag($0) }
+                if unlockable {
+                    Stepper(value: $blocker.state.breakMinutes, in: StrictState.breakRange) {
+                        Text("Desbloqueo: **\(blocker.state.clampedBreakMinutes) min**")
+                    }
+                    primary("Desbloquear \(blocker.state.clampedBreakMinutes) min") { blocker.startBreak() }
                 }
-                .pickerStyle(.segmented)
-                primary("Empezar descanso de \(blocker.state.breakMinutes) min") { blocker.startBreak() }
                 Button("Desactivar bloqueo", role: .destructive) { confirmOff = true }
                     .padding(.top, 4)
             }
@@ -215,6 +247,25 @@ struct BlockView: View {
 
     private func settings(_ phase: StrictPhase) -> some View {
         VStack(alignment: .leading, spacing: 16) {
+            if blocker.autoRelock {
+                Picker("Modo", selection: $blocker.state.limitMode) {
+                    Text("Límite diario").tag(true)
+                    Text("Bloquear siempre").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .disabled(blocker.state.blocking)
+                if blocker.state.limitMode {
+                    Stepper(value: $blocker.state.limitMinutes, in: 5...600, step: 5) {
+                        Text("Límite: **\(duration(blocker.state.limitMinutes))** al día")
+                    }
+                    .disabled(blocker.state.blocking)
+                    Text("Se suma el tiempo de todas las apps elegidas. Te avisamos cuando queden 15 min.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Divider()
+            }
+
             Button {
                 draft = blocker.selection
                 picking = true
@@ -235,7 +286,7 @@ struct BlockView: View {
                 .disabled(blocker.state.blocking)
 
             Text(blocker.state.blocking
-                 ? "Con el bloqueo activo solo puedes agregar apps, no quitarlas."
+                 ? "Con el bloqueo activo solo puedes agregar apps, no quitarlas, ni cambiar el modo o el límite."
                  : "Si lo activas, no podrás borrar apps (ni esta) mientras dure el bloqueo.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -278,7 +329,7 @@ struct BlockView: View {
             Text(locked
                  ? "Para cambiar el horario primero tienes que desactivar el bloqueo."
                  : (blocker.autoRelock
-                    ? "En este horario tus apps se desbloquean solas y al terminar vuelven a bloquearse."
+                    ? "En este horario tus apps están libres y el tiempo que las uses no se suma al límite."
                     : "En este horario tus apps se desbloquean al abrir la app, y se vuelven a bloquear la siguiente vez que la abras."))
                 .font(.footnote)
                 .foregroundStyle(.secondary)

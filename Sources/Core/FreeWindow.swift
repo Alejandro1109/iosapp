@@ -38,6 +38,29 @@ struct FreeWindow: Codable, Equatable {
         return calendar.date(byAdding: .minute, value: end, to: day)
     }
 
+    /// Tramos del dia (en minutos, fin hasta 1440) fuera del horario libre, donde si cuenta el uso.
+    /// Se omiten los de menos de 15 minutos porque iOS no permite intervalos tan cortos.
+    func countingSegments(weekday: Int) -> [ClosedRange<Int>] {
+        var free: [(Int, Int)] = []
+        if isUsable {
+            let previous = weekday == 1 ? 7 : weekday - 1
+            if !wraps {
+                if days.contains(weekday) { free.append((start, end)) }
+            } else {
+                if days.contains(previous) { free.append((0, end)) }
+                if days.contains(weekday) { free.append((start, 1440)) }
+            }
+        }
+        var segments: [ClosedRange<Int>] = []
+        var cursor = 0
+        for (a, b) in free.sorted(by: { $0.0 < $1.0 }) {
+            if a > cursor { segments.append(cursor...a) }
+            cursor = max(cursor, b)
+        }
+        if cursor < 1440 { segments.append(cursor...1440) }
+        return segments.filter { $0.upperBound - $0.lowerBound >= 15 }
+    }
+
     /// Texto compacto para pasarle el horario a la extension.
     var code: String {
         "cfg|\(enabled ? 1 : 0)|\(start)|\(end)|" + days.sorted().map(String.init).joined()

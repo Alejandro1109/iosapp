@@ -7,17 +7,19 @@ struct BlockSpan: Codable, Equatable {
 
 enum StrictPhase: Equatable {
     case free
+    /// Modo limite: las apps estan libres y se cuenta el tiempo de uso.
+    case counting
     case blocked
     case waiting(until: Date)
     case ready(until: Date)
     case onBreak(until: Date)
 }
 
-/// Bloqueo estricto: para descansar o apagarlo hay que esperar 67 minutos.
+/// Bloqueo estricto: para desbloquear o apagarlo hay que esperar 67 minutos.
 struct StrictState: Codable, Equatable {
     static let waitSeconds: TimeInterval = 67 * 60
     static let readySeconds: TimeInterval = 10 * 60
-    static let breakOptions = [5, 10, 15, 30]
+    static let breakRange = 1...15
 
     var blocking = false
     var requestedAt: Date?
@@ -26,10 +28,45 @@ struct StrictState: Codable, Equatable {
     var blockedSince: Date?
     var spans: [BlockSpan] = []
     var breaks: [Date] = []
+    /// Si es true, las apps se bloquean al llegar al limite diario sumado.
+    var limitMode = true
+    var limitMinutes = 60
+    var limitHitDay: Date?
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        blocking = try c.decodeIfPresent(Bool.self, forKey: .blocking) ?? false
+        requestedAt = try c.decodeIfPresent(Date.self, forKey: .requestedAt)
+        breakEndsAt = try c.decodeIfPresent(Date.self, forKey: .breakEndsAt)
+        breakMinutes = try c.decodeIfPresent(Int.self, forKey: .breakMinutes) ?? 10
+        blockedSince = try c.decodeIfPresent(Date.self, forKey: .blockedSince)
+        spans = try c.decodeIfPresent([BlockSpan].self, forKey: .spans) ?? []
+        breaks = try c.decodeIfPresent([Date].self, forKey: .breaks) ?? []
+        // Quien ya usaba la version anterior seguia en modo "bloquear siempre".
+        limitMode = try c.decodeIfPresent(Bool.self, forKey: .limitMode) ?? false
+        limitMinutes = try c.decodeIfPresent(Int.self, forKey: .limitMinutes) ?? 60
+        limitHitDay = try c.decodeIfPresent(Date.self, forKey: .limitHitDay)
+    }
 
     var readyAt: Date? { requestedAt.map { $0.addingTimeInterval(Self.waitSeconds) } }
 
-    func phase(at now: Date) -> StrictPhase {
+    var clampedBreakMinutes: Int {
+        min(max(breakMinutes, Self.breakRange.lowerBound), Self.breakRange.upperBound)
+    }
+
+    func limitHit(at now: Date, calendar: Calendar = .current) -> Bool {
+        guard let day = limitHitDay else { return false }
+        return calendar.isDate(day, inSameDayAs: now)
+    }
+
+    /// Hay algo que desbloquear: en modo limite, solo si ya se llego al limite hoy.
+    func canUnlock(at now: Date, calendar: Calendar = .current) -> Bool {
+        !limitMode || limitHit(at: now, calendar: calendar)
+    }
+
+    func phase(at now: Date, calendar: Calendar = .current) -> StrictPhase {
         guard blocking else { return .free }
         if let end = breakEndsAt, now < end { return .onBreak(until: end) }
         if let ready = readyAt {
@@ -37,13 +74,15 @@ struct StrictState: Codable, Equatable {
             let expires = ready.addingTimeInterval(Self.readySeconds)
             if now < expires { return .ready(until: expires) }
         }
+        if !canUnlock(at: now, calendar: calendar) { return .counting }
         return .blocked
     }
 
-    func shieldsOn(at now: Date) -> Bool {
-        switch phase(at: now) {
-        case .free, .onBreak: return false
-        default: return true
+    func shieldsOn(at now: Date, calendar: Calendar = .current) -> Bool {
+        switch phase(at: now, calendar: calendar) {
+        case .free, .onBreak, .counting: return false
+        case .blocked: return true
+        case .waiting, .ready: return canUnlock(at: now, calendar: calendar)
         }
     }
 
@@ -53,13 +92,24 @@ struct StrictState: Codable, Equatable {
         blocking = true
         requestedAt = nil
         breakEndsAt = nil
-        blockedSince = now
+        limitHitDay = nil
+        blockedSince = limitMode ? nil : now
+        return true
+    }
+
+    /// La extension bloqueo las apps al llegar al limite.
+    @discardableResult
+    mutating func markLimitHit(now: Date, calendar: Calendar = .current) -> Bool {
+        guard blocking, limitMode, !limitHit(at: now, calendar: calendar) else { return false }
+        limitHitDay = now
+        if breakEndsAt == nil, blockedSince == nil { blockedSince = now }
         return true
     }
 
     @discardableResult
-    mutating func requestBreak(now: Date) -> Bool {
-        guard phase(at: now) == .blocked else { return false }
+    mutating func requestBreak(now: Date, calendar: Calendar = .current) -> Bool {
+        let current = phase(at: now, calendar: calendar)
+        guard current == .blocked || current == .counting else { return false }
         requestedAt = now
         return true
     }
@@ -69,26 +119,28 @@ struct StrictState: Codable, Equatable {
     }
 
     @discardableResult
-    mutating func startBreak(now: Date) -> Bool {
-        guard case .ready = phase(at: now) else { return false }
+    mutating func startBreak(now: Date, calendar: Calendar = .current) -> Bool {
+        guard case .ready = phase(at: now, calendar: calendar), canUnlock(at: now, calendar: calendar) else {
+            return false
+        }
         requestedAt = nil
-        breakEndsAt = now.addingTimeInterval(Double(breakMinutes) * 60)
+        breakEndsAt = now.addingTimeInterval(Double(clampedBreakMinutes) * 60)
         closeSpan(at: now)
         breaks.append(now)
         return true
     }
 
     @discardableResult
-    mutating func endBreakNow(now: Date) -> Bool {
-        guard case .onBreak = phase(at: now) else { return false }
+    mutating func endBreakNow(now: Date, calendar: Calendar = .current) -> Bool {
+        guard case .onBreak = phase(at: now, calendar: calendar) else { return false }
         breakEndsAt = nil
-        blockedSince = now
+        if canUnlock(at: now, calendar: calendar) { blockedSince = now }
         return true
     }
 
     @discardableResult
-    mutating func turnOff(now: Date) -> Bool {
-        guard case .ready = phase(at: now) else { return false }
+    mutating func turnOff(now: Date, calendar: Calendar = .current) -> Bool {
+        guard case .ready = phase(at: now, calendar: calendar) else { return false }
         closeSpan(at: now)
         blocking = false
         requestedAt = nil
@@ -97,15 +149,25 @@ struct StrictState: Codable, Equatable {
 
     /// Aplica lo que vencio mientras la app estaba cerrada.
     @discardableResult
-    mutating func normalize(now: Date) -> Bool {
+    mutating func normalize(now: Date, calendar: Calendar = .current) -> Bool {
         var changed = false
         if let end = breakEndsAt, now >= end {
             breakEndsAt = nil
-            blockedSince = end
+            if canUnlock(at: end, calendar: calendar) { blockedSince = end }
             changed = true
         }
         if let ready = readyAt, now >= ready.addingTimeInterval(Self.readySeconds) {
             requestedAt = nil
+            changed = true
+        }
+        // Con un dia nuevo se reinicia el limite y deja de contar como bloqueado.
+        if limitMode, limitHitDay != nil, !limitHit(at: now, calendar: calendar) {
+            limitHitDay = nil
+            if let start = blockedSince {
+                let midnight = calendar.startOfDay(for: now)
+                if midnight > start { spans.append(BlockSpan(start: start, end: midnight)) }
+                blockedSince = nil
+            }
             changed = true
         }
         return changed

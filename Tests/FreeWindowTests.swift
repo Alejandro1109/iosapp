@@ -56,4 +56,22 @@ final class FreeWindowTests: XCTestCase {
         XCTAssertEqual(FreeWindow(code: w.code), w)
         XCTAssertNil(FreeWindow(code: "seleccion"))
     }
+
+    func testCountingSegmentsSkipFreeTime() {
+        var w = FreeWindow()
+        XCTAssertEqual(w.countingSegments(weekday: 2), [0...1440])
+        w.enabled = true
+        w.start = 15 * 60
+        w.end = 0
+        XCTAssertEqual(w.countingSegments(weekday: 2), [0...900])   // lunes
+        XCTAssertEqual(w.countingSegments(weekday: 1), [0...1440])  // domingo
+        w.start = 9 * 60
+        w.end = 17 * 60
+        XCTAssertEqual(w.countingSegments(weekday: 3), [0...540, 1020...1440])
+        w.start = 22 * 60
+        w.end = 6 * 60
+        w.days = [6]
+        XCTAssertEqual(w.countingSegments(weekday: 6), [0...1320])
+        XCTAssertEqual(w.countingSegments(weekday: 7), [360...1440])
+    }
 }
