@@ -145,6 +145,19 @@ final class Blocker: ObservableObject {
         }
     }
 
+    /// Al abrir la app se vuelve a programar el limite. Como iOS cuenta tambien el uso
+    /// anterior, si ya se paso del limite la extension bloquea al momento.
+    func resync() {
+        #if MONITOR
+        guard state.blocking, state.limitMode else { return }
+        if #available(iOS 17.4, *) {
+            scheduleLimit()
+        } else {
+            scheduleAll(onlyIfMissing: true)
+        }
+        #endif
+    }
+
     func refresh() {
         let now = Date()
         var updated = state

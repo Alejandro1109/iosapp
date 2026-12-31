@@ -94,12 +94,24 @@ enum Shield {
         return shield.applications != nil || shield.applicationCategories != nil || shield.webDomains != nil
     }
 
-    private static func event(_ tokens: ShieldTokens, minutes: Int) -> DeviceActivityEvent {
-        DeviceActivityEvent(
+    /// `includingPast`: cuenta tambien el uso del tramo anterior a programar el aviso,
+    /// asi coincide con el contador aunque se haya activado o reprogramado a mitad del dia.
+    private static func event(_ tokens: ShieldTokens, minutes: Int, includingPast: Bool = false) -> DeviceActivityEvent {
+        let threshold = DateComponents(hour: minutes / 60, minute: minutes % 60)
+        if includingPast, #available(iOS 17.4, *) {
+            return DeviceActivityEvent(
+                applications: tokens.apps,
+                categories: tokens.categories,
+                webDomains: tokens.domains,
+                threshold: threshold,
+                includesPastActivity: true
+            )
+        }
+        return DeviceActivityEvent(
             applications: tokens.apps,
             categories: tokens.categories,
             webDomains: tokens.domains,
-            threshold: DateComponents(hour: minutes / 60, minute: minutes % 60)
+            threshold: threshold
         )
     }
 
@@ -128,7 +140,7 @@ enum Shield {
         -> [DeviceActivityEvent.Name: DeviceActivityEvent] {
         var result = events(tokens, window: window, lockWindow: lockWindow, status: status)
         for minutes in usageThresholds(limit: max(status.mode, 1)) {
-            result[.uso(minutes)] = event(tokens, minutes: minutes)
+            result[.uso(minutes)] = event(tokens, minutes: minutes, includingPast: true)
         }
         return result
     }

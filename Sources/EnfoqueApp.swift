@@ -46,13 +46,25 @@ struct RootView: View {
                 .tabItem { Label("Progreso", systemImage: "chart.bar.fill") }
         }
         .tint(.indigo)
-        .onAppear(perform: refresh)
+        .onAppear {
+            resync()
+            refresh()
+        }
         .onReceive(clock) { _ in refresh() }
         .onChange(of: scenePhase) { phase in
-            if phase == .active { refresh() }
+            if phase == .active {
+                resync()
+                refresh()
+            }
         }
         #if SCREENTIME
         .onChange(of: store.data.active) { _ in refresh() }
+        #endif
+    }
+
+    private func resync() {
+        #if SCREENTIME
+        blocker.resync()
         #endif
     }
 
