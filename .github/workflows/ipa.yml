@@ -35,14 +35,16 @@ jobs:
             cp -R "build/Build/Products/Release-iphoneos/$app.app" Payload/
             if [ "$app" != Enfoque ]; then
               # Firma provisional: deja anotado el permiso para la herramienta que firme despues.
-              if [ -d "Payload/$app.app/PlugIns" ]; then
-                for ext in "Payload/$app.app/PlugIns/"*.appex; do
-                  codesign --force --sign - --entitlements ScreenTime.entitlements "$ext"
-                done
-              fi
+              for folder in PlugIns Extensions; do
+                if [ -d "Payload/$app.app/$folder" ]; then
+                  for ext in "Payload/$app.app/$folder/"*.appex; do
+                    codesign --force --sign - --entitlements ScreenTime.entitlements "$ext"
+                  done
+                fi
+              done
               codesign --force --sign - --entitlements ScreenTime.entitlements "Payload/$app.app"
             fi
-            ls -R "Payload/$app.app/PlugIns" 2>/dev/null | head -5 || true
+            ls -d "Payload/$app.app/PlugIns/"* "Payload/$app.app/Extensions/"* 2>/dev/null || true
             zip -qry "salida/$app.ipa" Payload
           done
 

@@ -62,6 +62,11 @@ struct BlockView: View {
                         dial(phase, now: now)
                         actions(phase)
                     }
+                    #if MONITOR
+                    if blocker.state.blocking, blocker.state.limitMode, blocker.selectedCount > 0 {
+                        UsageMeter()
+                    }
+                    #endif
                     if blocker.isShielding(at: now) || blocker.state.emergencyActive(at: now) {
                         EmergencyCard()
                     }
