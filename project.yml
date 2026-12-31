@@ -38,7 +38,7 @@ targets:
       - target: Reporte
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.enfoque.screentime
+        PRODUCT_BUNDLE_IDENTIFIER: net.coconut9237.lotus277
         INFOPLIST_KEY_CFBundleDisplayName: Enfoque ST
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SCREENTIME MONITOR"
         CODE_SIGN_ENTITLEMENTS: ScreenTime.entitlements
@@ -70,7 +70,7 @@ targets:
           EXExtensionPointIdentifier: com.apple.deviceactivityui.report-extension
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.enfoque.screentime.reporte
+        PRODUCT_BUNDLE_IDENTIFIER: net.coconut9237.lotus277.reporte
         CODE_SIGN_ENTITLEMENTS: ScreenTime.entitlements
 
   Rebloqueo:
@@ -86,6 +86,6 @@ targets:
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).Monitor
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.enfoque.screentime.rebloqueo
+        PRODUCT_BUNDLE_IDENTIFIER: net.coconut9237.lotus277.rebloqueo
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SCREENTIME"
         CODE_SIGN_ENTITLEMENTS: ScreenTime.entitlements
