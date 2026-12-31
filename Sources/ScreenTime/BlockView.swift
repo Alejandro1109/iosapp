@@ -76,6 +76,9 @@ struct BlockView: View {
                     settings(phase)
                     windowCard(\.lockWindow, title: "Horario bloqueado", icon: "sunrise",
                                text: "En este horario tus apps se bloquean sí o sí. Solo funciona la emergencia.")
+                    #if MONITOR
+                    diagnostic
+                    #endif
                     windowCard(\.window, title: "Horario libre", icon: "briefcase",
                                text: blocker.autoRelock
                                    ? "En este horario tus apps están libres y el tiempo que las uses no se suma al límite."
@@ -158,6 +161,26 @@ struct BlockView: View {
         .padding(.vertical, 36)
         .frame(maxWidth: .infinity)
         .background(RoundedRectangle(cornerRadius: 28).fill(color.opacity(0.14)))
+    }
+
+    private var diagnostic: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                Task { await blocker.runDiagnostic() }
+            } label: {
+                Label("Probar bloqueo automático", systemImage: "stethoscope")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            Text(blocker.diagnosticMessage
+                 ?? "Comprueba si la extensión que bloquea en segundo plano funciona. No bloquea nada.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .padding(18)
+        .background(RoundedRectangle(cornerRadius: 20).fill(Color(.secondarySystemBackground)))
     }
 
     private func lockText(now: Date) -> String {

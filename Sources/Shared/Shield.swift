@@ -11,6 +11,7 @@ extension DeviceActivityName {
     static let descanso = Self("descanso")
     static let enfoque = Self("enfoque")
     static let emergencia = Self("emergencia")
+    static let prueba = Self("prueba")
     /// weekday 0 = todos los dias con una sola actividad.
     static func libre(_ weekday: Int) -> Self { Self("libre.\(weekday)") }
     static func obligado(_ weekday: Int) -> Self { Self("obligado.\(weekday)") }
@@ -134,6 +135,14 @@ enum Shield {
         values.insert(limit)
         if limit > 15 { values.insert(limit - 15) }
         return values.sorted()
+    }
+
+    /// Para el diagnostico: avisa en cuanto haya 1 minuto de uso hoy.
+    static func testEvents(_ tokens: ShieldTokens, window: FreeWindow, lockWindow: FreeWindow, status: BlockStatus)
+        -> [DeviceActivityEvent.Name: DeviceActivityEvent] {
+        var result = events(tokens, window: window, lockWindow: lockWindow, status: status)
+        result[.uso(1)] = event(tokens, minutes: 1, includingPast: true)
+        return result
     }
 
     static func limitEvents(_ tokens: ShieldTokens, window: FreeWindow, lockWindow: FreeWindow, status: BlockStatus)

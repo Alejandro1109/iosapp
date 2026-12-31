@@ -4,11 +4,13 @@ import DeviceActivity
 import FamilyControls
 import Foundation
 import ManagedSettings
+import UserNotifications
 
 @MainActor
 final class Blocker: ObservableObject {
     @Published private(set) var authorized = false
     @Published var errorMessage: String?
+    @Published var diagnosticMessage: String?
     @Published private(set) var selection: FamilyActivitySelection
     @Published var state: StrictState {
         didSet { if state != oldValue { saveState() } }
@@ -121,6 +123,39 @@ final class Blocker: ObservableObject {
         focusEnd = end
         if let end, end > Date() { scheduleOneShot(.enfoque, until: end) }
         apply(force: true)
+    }
+
+    /// Programa una actividad de prueba: la extension manda una notificacion al empezar
+    /// y otra cuando iOS le avisa de 1 minuto de uso hoy.
+    func runDiagnostic() async {
+        #if MONITOR
+        let center = UNUserNotificationCenter.current()
+        let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+        guard granted else {
+            diagnosticMessage = "Activa las notificaciones de Enfoque en Ajustes para poder hacer la prueba."
+            return
+        }
+        let activity = DeviceActivityCenter()
+        activity.stopMonitoring([.prueba])
+        let calendar = Calendar.current
+        let parts: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
+        let now = Date()
+        let schedule = DeviceActivitySchedule(
+            intervalStart: calendar.dateComponents(parts, from: now.addingTimeInterval(-14 * 60)),
+            intervalEnd: calendar.dateComponents(parts, from: now.addingTimeInterval(3 * 60)),
+            repeats: false
+        )
+        do {
+            try activity.startMonitoring(
+                .prueba, during: schedule,
+                events: Shield.testEvents(tokens, window: window, lockWindow: lockWindow, status: status)
+            )
+            diagnosticMessage = "Prueba iniciada. En un minuto deberían llegarte 2 notificaciones. "
+                + "Si no llega ninguna, la extensión de bloqueo no se está ejecutando."
+        } catch {
+            diagnosticMessage = "iOS rechazó la prueba: " + error.localizedDescription
+        }
+        #endif
     }
 
     func startEmergency() {

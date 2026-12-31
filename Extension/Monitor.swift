@@ -23,6 +23,13 @@ final class Monitor: DeviceActivityMonitor {
     override func intervalDidStart(for activity: DeviceActivityName) {
         super.intervalDidStart(for: activity)
         let info = load(activity)
+        if activity == .prueba {
+            let count = info.tokens.map { $0.apps.count + $0.categories.count + $0.domains.count } ?? 0
+            post(id: "prueba.inicio", title: "Prueba 1: la extensión funciona",
+                 body: count > 0 ? "Recibió tus \(count) apps y webs elegidas."
+                     : "Pero no recibió tus apps elegidas.")
+            return
+        }
         if activity.isLimite { resetIfNewDay() }
         // Al empezar un desbloqueo la app ya quito el bloqueo.
         guard activity != .descanso, activity != .emergencia else { return }
@@ -31,6 +38,7 @@ final class Monitor: DeviceActivityMonitor {
 
     override func intervalDidEnd(for activity: DeviceActivityName) {
         super.intervalDidEnd(for: activity)
+        guard activity != .prueba else { return }
         let info = load(activity)
         if activity.isLimite {
             // Termina un tramo que cuenta: empieza el horario libre o se acaba el dia.
@@ -44,6 +52,11 @@ final class Monitor: DeviceActivityMonitor {
 
     override func eventDidReachThreshold(_ event: DeviceActivityEvent.Name, activity: DeviceActivityName) {
         super.eventDidReachThreshold(event, activity: activity)
+        if activity == .prueba {
+            post(id: "prueba.uso", title: "Prueba 2: iOS detectó tu uso",
+                 body: "El aviso de tiempo usado llega bien a la extensión.")
+            return
+        }
         guard activity.isLimite, let minutes = event.usageMinutes else { return }
         let info = load(activity)
         let limit = defaults.integer(forKey: Keys.mode)
@@ -113,12 +126,17 @@ final class Monitor: DeviceActivityMonitor {
     }
 
     private func notify(remaining: Int) {
+        post(id: "limite.aviso", title: "Te quedan \(remaining) min",
+             body: "Cuando se acaben, tus apps se bloquearán hasta mañana.")
+    }
+
+    private func post(id: String, title: String, body: String) {
         let content = UNMutableNotificationContent()
-        content.title = "Te quedan \(remaining) min"
-        content.body = "Cuando se acaben, tus apps se bloquearán hasta mañana."
+        content.title = title
+        content.body = body
         content.sound = .default
         UNUserNotificationCenter.current()
-            .add(UNNotificationRequest(identifier: "limite.aviso", content: content, trigger: nil))
+            .add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 
     /// Lee los datos de los eventos y guarda una copia por si luego no estan disponibles.
