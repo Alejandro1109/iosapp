@@ -45,6 +45,9 @@ jobs:
               codesign --force --sign - --entitlements ScreenTime.entitlements "Payload/$app.app"
             fi
             ls -d "Payload/$app.app/PlugIns/"* "Payload/$app.app/Extensions/"* 2>/dev/null || true
+            for plist in "Payload/$app.app/PlugIns/"*.appex/Info.plist "Payload/$app.app/Extensions/"*.appex/Info.plist; do
+              if [ -f "$plist" ]; then echo "== $plist"; plutil -p "$plist"; fi
+            done
             zip -qry "salida/$app.ipa" Payload
           done
 
